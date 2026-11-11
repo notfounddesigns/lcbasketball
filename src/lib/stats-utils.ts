@@ -1,4 +1,54 @@
-import type { BoxScoreRow, Player, StatEvent } from '@/types'
+import type { BoxScoreRow, Player, StatEvent, StatType } from '@/types'
+
+// Full names, for notifications.
+export const STAT_LABELS: Record<StatType, string> = {
+  fg_made: '2PT Made',
+  fg_miss: '2PT Missed',
+  three_made: '3PT Made',
+  three_miss: '3PT Missed',
+  ft_made: 'Free Throw Made',
+  ft_miss: 'Free Throw Missed',
+  rebound_off: 'Offensive Rebound',
+  rebound_def: 'Defensive Rebound',
+  assist: 'Assist',
+  steal: 'Steal',
+  block: 'Block',
+  turnover: 'Turnover',
+  foul: 'Foul',
+}
+
+// Compact names, for tight spots like the Undo button.
+export const STAT_SHORT_LABELS: Record<StatType, string> = {
+  fg_made: '2PT ✓',
+  fg_miss: '2PT ✗',
+  three_made: '3PT ✓',
+  three_miss: '3PT ✗',
+  ft_made: 'FT ✓',
+  ft_miss: 'FT ✗',
+  rebound_off: 'OREB',
+  rebound_def: 'DREB',
+  assist: 'AST',
+  steal: 'STL',
+  block: 'BLK',
+  turnover: 'TOV',
+  foul: 'FOUL',
+}
+
+/** "#23 Jane Doe", or just the name when the player has no number. */
+export function playerLabel(p: Pick<Player, 'name' | 'number'>): string {
+  return p.number != null ? `#${p.number} ${p.name}` : p.name
+}
+
+/** Order by jersey number (unnumbered players last), then by name. */
+export function compareByNumber(
+  a: Pick<Player, 'name' | 'number'>,
+  b: Pick<Player, 'name' | 'number'>,
+): number {
+  if (a.number != null && b.number != null && a.number !== b.number) return a.number - b.number
+  if (a.number == null && b.number != null) return 1
+  if (a.number != null && b.number == null) return -1
+  return a.name.localeCompare(b.name)
+}
 
 export interface SeasonRow extends BoxScoreRow {
   gp: number

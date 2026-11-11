@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { Game, Player, ShotEvent, StatEvent, StatType } from '@/types'
+import type { BoxScoreRow, Game, Player, ShotEvent, StatEvent, StatType } from '@/types'
 import { useStats } from '@/composables/useStats'
 import { useShotChart } from '@/composables/useShotChart'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
 import { useAccess } from '@/composables/useAccess'
-import { buildBoxScore, buildSeasonStats, boxScoreToCsv, downloadCsv, formatPct, periodLabel, seasonStatsToCsv, teamTotals } from '@/lib/stats-utils'
+import {
+  buildBoxScore, buildSeasonStats, boxScoreToCsv, compareByNumber, downloadCsv, formatPct,
+  periodLabel, playerLabel, seasonStatsToCsv, STAT_LABELS, STAT_SHORT_LABELS, teamTotals,
+} from '@/lib/stats-utils'
 import ShotChart from '@/components/ShotChart.vue'
 import PlaysView from '@/views/PlaysView.vue'
 import ScoutNotesDrawer from '@/components/ScoutNotesDrawer.vue'
@@ -16,7 +19,8 @@ import ScoutTeamView from '@/components/ScoutTeamView.vue'
 import SeasonStatsTable from '@/components/SeasonStatsTable.vue'
 import StatFlash from '@/components/StatFlash.vue'
 import TrashIcon from '@heroicons/vue/24/outline/TrashIcon'
-import { ArchiveBoxIcon, ArrowDownTrayIcon, ArrowLeftIcon, ArrowUturnUpIcon, ArrowUturnLeftIcon, ChartBarIcon, CheckIcon, ChevronUpIcon, DocumentTextIcon, FolderArrowDownIcon, PencilIcon, PlusIcon, UserGroupIcon, UserPlusIcon, XMarkIcon } from '@heroicons/vue/24/outline'
+import { ArchiveBoxIcon, ArrowDownTrayIcon, ArrowLeftIcon, ArrowUturnUpIcon, ArrowUturnLeftIcon, ChartBarIcon, CheckIcon, ChevronUpIcon, DocumentTextIcon, FolderArrowDownIcon, PencilIcon, PlusIcon, StarIcon, UserGroupIcon, UserPlusIcon, XMarkIcon } from '@heroicons/vue/24/outline'
+import { StarIcon as StarSolidIcon } from '@heroicons/vue/24/solid'
 
 const {
   players, scoutPlayers, games, events, allEvents, error,
@@ -407,17 +411,86 @@ function foulTone(playerId: string) {
   return n >= FOUL_OUT ? 'text-red-400 font-bold line-through' : n >= FOUL_WARN ? 'text-yellow-400 font-bold' : ''
 }
 
-async function onUndo(playerId: string) {
-  const undone = await undoLastFor(playerId)
-  if (!undone || !SHOOTING_STATS.has(undone.stat)) return
-  // The undone shooting stat was paired with the player's most recent shot;
-  // remove that marker too. Shots stay ordered by created_at.
-  const playerShots = shots.value.filter((s) => s.player_id === playerId)
-  const lastShot = playerShots[playerShots.length - 1]
-  if (lastShot) await deleteShot(lastShot.id)
+// The event Undo would remove for the selected player — shown on the button so
+// the coach knows exactly what is being undone.
+const lastEventForSelected = computed<StatEvent | null>(() => {
+  const id = selectedPlayerId.value
+  if (!id) return null
+  for (let i = events.value.length - 1; i >= 0; i--) {
+    if (events.value[i].player_id === id) return events.value[i]
+  }
+  return null
+})
+
+function describeEvent(e: Pick<StatEvent, 'player_id' | 'stat'>): string {
+  const p = [...players.value, ...scoutPlayers.value].find((pl) => pl.id === e.player_id)
+  return `${p ? playerLabel(p) : 'Unknown player'} — ${STAT_LABELS[e.stat]}`
 }
 
-const boxScore = computed(() => buildBoxScore(rosterFor(events.value), events.value))
+const undoing = ref(false)
+async function onUndo(playerId: string) {
+  if (undoing.value) return
+  undoing.value = true
+  try {
+    const undone = await undoLastFor(playerId)
+    if (!undone) {
+      toast('Undo failed', 'error')
+      return
+    }
+    if (SHOOTING_STATS.has(undone.stat)) {
+      // The undone shooting stat was paired with the player's most recent shot;
+      // remove that marker too. Shots stay ordered by created_at.
+      const playerShots = shots.value.filter((s) => s.player_id === playerId)
+      const lastShot = playerShots[playerShots.length - 1]
+      if (lastShot) await deleteShot(lastShot.id)
+    }
+    toast(`Undone: ${describeEvent(undone)}`)
+  } finally {
+    undoing.value = false
+  }
+}
+
+// ----- starters -----
+const MAX_STARTERS = 5
+
+// Only ids still on the roster count — a deleted player's id can linger.
+const starterIds = computed(() => {
+  const roster = new Set(rosterPool.value.map((p) => p.id))
+  return new Set((activeGame.value?.starters ?? []).filter((id) => roster.has(id)))
+})
+
+async function toggleStarter(playerId: string) {
+  const g = activeGame.value
+  if (!g || !canEdit.value) return
+  const current = [...starterIds.value]
+  const isStarter = current.includes(playerId)
+  if (!isStarter && current.length >= MAX_STARTERS) {
+    toast(`Only ${MAX_STARTERS} starters — remove one first`, 'error')
+    return
+  }
+  const next = isStarter ? current.filter((id) => id !== playerId) : [...current, playerId]
+  const prev = g.starters
+
+  // Optimistic: reorder immediately, roll back if the save fails.
+  activeGame.value = { ...g, starters: next }
+  const saved = await updateGame(g.id, { starters: next })
+  if (!saved) {
+    if (activeGame.value?.id === g.id) activeGame.value = { ...activeGame.value, starters: prev }
+    toast('Could not save starters', 'error')
+    return
+  }
+  const p = rosterPool.value.find((pl) => pl.id === playerId)
+  const who = p ? playerLabel(p) : 'Player'
+  toast(isStarter ? `${who} moved to bench` : `${who} added to starters`)
+}
+
+// Starters first, then the bench — each group in jersey-number order.
+function startersFirst(rows: BoxScoreRow[]): BoxScoreRow[] {
+  const s = starterIds.value
+  return rows.sort((a, b) => Number(s.has(b.player_id)) - Number(s.has(a.player_id)) || compareByNumber(a, b))
+}
+
+const boxScore = computed(() => startersFirst(buildBoxScore(rosterFor(events.value), events.value)))
 
 // One period filter (above the court) drives both the shot chart and the box
 // score; `period` is stored on every stat event. The roster stays the whole
@@ -426,7 +499,7 @@ const boxPeriod = ref<number | 'all'>('all')
 const shownBoxScore = computed(() => {
   if (boxPeriod.value === 'all') return boxScore.value
   const inPeriod = events.value.filter((e) => (e.period ?? 1) === boxPeriod.value)
-  return buildBoxScore(rosterFor(events.value), inPeriod)
+  return startersFirst(buildBoxScore(rosterFor(events.value), inPeriod))
 })
 
 // The box score folds into a bar under the court. On tablets and up it opens
@@ -450,9 +523,6 @@ function initials(name: string) {
   return letters.toUpperCase()
 }
 
-const selectedHasEvents = computed(() =>
-  !!selectedPlayerId.value && events.value.some((e) => e.player_id === selectedPlayerId.value),
-)
 
 // ----- box-score stat flash feedback -----
 // Maps each stat to the box-score column it animates over and the amount shown
@@ -507,14 +577,21 @@ function flashesFor(playerId: string, col: string) {
 
 // Watch the game's events (the box-score source of truth) and animate single
 // add/remove changes. This catches action taps, shot-chart shots, and undo
-// alike, while ignoring bulk loads (game switches, initial fetch).
+// alike, while ignoring bulk loads (game switches, initial fetch). Diffs that
+// span a game switch are skipped too — otherwise opening a game with a single
+// recorded stat would look like a fresh tap.
 let prevEvents: StatEvent[] = []
+let prevGameId: string | null = null
 watch(events, (curr) => {
+  const gameId = activeGame.value?.id ?? null
+  const sameGame = gameId !== null && gameId === prevGameId
+  prevGameId = gameId
   const currIds = new Set(curr.map((e) => e.id))
   const prevIds = new Set(prevEvents.map((e) => e.id))
-  const added = curr.filter((e) => !prevIds.has(e.id))
-  const removed = prevEvents.filter((e) => !currIds.has(e.id))
+  const added = sameGame ? curr.filter((e) => !prevIds.has(e.id)) : []
+  const removed = sameGame ? prevEvents.filter((e) => !currIds.has(e.id)) : []
   if (added.length === 1 && removed.length === 0) {
+    toast(describeEvent(added[0]))
     if (added[0].stat.includes('made')) {
       // push is positive and was a made basket so color is green
       pushFlash(added[0].player_id, added[0].stat, true, 'green')
@@ -923,11 +1000,13 @@ watch(
                 >#{{ selectedPlayer.number ?? '—' }} {{ selectedPlayer.name }}</span>
                 <span v-else class="py-1 text-sm italic text-ink-500">Pick a player</span>
                 <button
-                  v-if="selectedPlayer && selectedHasEvents"
-                  class="rounded-lg bg-ink-800 p-1.5 text-ink-400 hover:text-chalk"
-                  title="Undo last stat" aria-label="Undo last stat"
+                  v-if="selectedPlayer && lastEventForSelected"
+                  class="inline-flex items-center gap-1 rounded-lg bg-ink-800 p-1.5 text-xs text-ink-400 hover:text-chalk disabled:opacity-60"
+                  :title="`Undo ${describeEvent(lastEventForSelected)}`"
+                  :aria-label="`Undo ${describeEvent(lastEventForSelected)}`"
+                  :disabled="undoing"
                   @click="onUndo(selectedPlayerId!)"
-                ><ArrowUturnLeftIcon class="h-5 w-5" /></button>
+                ><ArrowUturnLeftIcon class="h-5 w-5" />{{ STAT_SHORT_LABELS[lastEventForSelected.stat] }}</button>
               </div>
             </div>
 
@@ -1010,15 +1089,31 @@ watch(
                 </thead>
                 <tbody>
                   <tr
-                    v-for="r in shownBoxScore"
+                    v-for="(r, i) in shownBoxScore"
                     :key="r.player_id"
-                    class="cursor-pointer border-b border-ink-800 transition"
-                    :class="selectedPlayerId === r.player_id
-                      ? 'bg-ink-700'
-                      : 'hover:bg-ink-800/70'"
+                    class="cursor-pointer border-b transition"
+                    :class="[
+                      selectedPlayerId === r.player_id ? 'bg-ink-700' : 'hover:bg-ink-800/70',
+                      // Heavier rule under the last starter separates the bench.
+                      starterIds.size > 0 && i === starterIds.size - 1 ? 'border-b-2 border-ink-600' : 'border-ink-800',
+                    ]"
                     @click="selectedPlayerId = selectedPlayerId === r.player_id ? null : r.player_id"
                   >
-                    <td class="py-2 text-left">
+                    <td class="py-2 text-left whitespace-nowrap">
+                      <button
+                        v-if="canEdit"
+                        class="-my-1 mr-0.5 rounded p-1 align-middle"
+                        :title="starterIds.has(r.player_id) ? 'Move to bench' : 'Mark as starter'"
+                        :aria-pressed="starterIds.has(r.player_id)"
+                        @click.stop="toggleStarter(r.player_id)">
+                        <StarSolidIcon v-if="starterIds.has(r.player_id)" class="h-4 w-4 text-yellow-400" />
+                        <StarIcon v-else class="h-4 w-4 text-ink-600 hover:text-ink-500" />
+                      </button>
+                      <StarSolidIcon
+                        v-else-if="starterIds.has(r.player_id)"
+                        class="mr-0.5 inline h-4 w-4 align-middle text-yellow-400"
+                        aria-label="Starter"
+                      />
                       <span
                         class="mr-1 inline-block h-1.5 w-1.5 rounded-full align-middle"
                         :class="playedIds.has(r.player_id) ? 'bg-green-400' : 'bg-transparent'"
@@ -1087,8 +1182,9 @@ watch(
             <button
               v-if="selectedPlayer"
               class="rounded-lg bg-ink-800 p-2 text-ink-400 disabled:opacity-30"
-              :disabled="!selectedHasEvents"
-              title="Undo last stat" aria-label="Undo last stat"
+              :disabled="!lastEventForSelected || undoing"
+              :title="lastEventForSelected ? `Undo ${describeEvent(lastEventForSelected)}` : 'Undo last stat'"
+              :aria-label="lastEventForSelected ? `Undo ${describeEvent(lastEventForSelected)}` : 'Undo last stat'"
               @click="onUndo(selectedPlayerId!)"
             ><ArrowUturnLeftIcon class="h-5 w-5" /></button>
           </div>

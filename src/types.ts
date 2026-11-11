@@ -104,6 +104,7 @@ export interface Game {
   notes: string | null
   our_score?: number | null // final score, null until recorded
   opp_score?: number | null
+  starters?: string[] // player ids; absent on rows saved before the starters migration
   created_at: string
   // Scouting reports reuse the game tracker for another team. For these,
   // scouted_team is who is scouted, opponent is who they played, and

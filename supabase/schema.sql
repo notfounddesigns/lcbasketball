@@ -765,3 +765,13 @@ begin
   return new;
 end;
 $$;
+
+-- ============================================================
+-- Migration: games record their starting lineup
+-- Apply in: Supabase Dashboard → SQL Editor → New query → Run
+-- ============================================================
+
+-- Player ids marked as starters for this game. Starters are listed first in the
+-- live box score. Not a foreign key (arrays can't be), so a deleted player's id
+-- may linger here — the app ignores ids that aren't on the roster.
+alter table public.games add column if not exists starters uuid[] not null default '{}';
