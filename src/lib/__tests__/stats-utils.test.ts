@@ -91,11 +91,19 @@ describe('teamTotals', () => {
 })
 
 describe('CSV export', () => {
+  const game = { opponent: 'Hatton, AL', played_on: '2026-11-05' }
+
   it('quotes values containing commas and blanks a missing number', () => {
-    const csv = boxScoreToCsv(buildBoxScore(roster, []), 'vs Hatton')
+    const csv = boxScoreToCsv(buildBoxScore(roster, []), game)
     const lines = csv.split('\n')
-    expect(lines[0].startsWith('Game,No,Player,PTS')).toBe(true)
-    expect(lines[2].startsWith('vs Hatton,,"Smith, Jo",0')).toBe(true)
+    expect(lines[0].startsWith('Date,Opponent,No,Player,PTS')).toBe(true)
+    expect(lines[2].startsWith('2026-11-05,"Hatton, AL",,"Smith, Jo",0')).toBe(true)
+  })
+
+  it('adds a Period column for a single-period export', () => {
+    const lines = boxScoreToCsv(buildBoxScore(roster, []), game, 5).split('\n')
+    expect(lines[0].startsWith('Date,Opponent,Period,No,Player')).toBe(true)
+    expect(lines[1].startsWith('2026-11-05,"Hatton, AL",OT,3,Ava')).toBe(true)
   })
 
   it('writes one season line per player with one-decimal percentages', () => {

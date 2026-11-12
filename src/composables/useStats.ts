@@ -2,6 +2,13 @@ import { ref } from 'vue'
 import { supabase, isSupabaseConfigured } from '@/lib/supabase'
 import type { Game, Player, StatEvent, StatType, SubEvent } from '@/types'
 import { useAccess } from '@/composables/useAccess'
+import { gameKey, newPlayerKey, type ImportPlan } from '@/lib/stats-import'
+
+export interface ImportResult {
+  games: number
+  players: number
+  events: number
+}
 
 const { teamScope, teamColumns, migrated, currentTeamId } = useAccess()
 
@@ -274,7 +281,82 @@ export function useStats() {
     return true
   }
 
+  /**
+   * Write a validated CSV import for the current team: create missing players
+   * (linked to the team's roster) and games, then the expanded stat events.
+   * Supabase has no client-side transactions, so a failure partway leaves what
+   * was already written; the error says how far it got.
+   */
+  async function importStats(plan: ImportPlan): Promise<ImportResult | null> {
+    const todo = plan.games.filter((g) => !g.skipped)
+    if (plan.errors.length || !todo.length) return null
+    error.value = null
+    try {
+      const scope = await teamScope()
+      if (scope.skip) throw new Error('pick a team first')
+
+      const newIds = new Map<string, string>()
+      if (plan.newPlayers.length) {
+        const { data, error: err } = await supabase
+          .from('players')
+          .insert(plan.newPlayers.map((p) => ({ name: p.name, number: p.number, position: null, active: true })))
+          .select()
+        if (err) throw new Error(err.message)
+        const created = data as Player[]
+        for (const p of created) newIds.set(newPlayerKey(p.name), p.id)
+        if (scope.teamId) {
+          const { error: linkErr } = await supabase
+            .from('team_players')
+            .insert(created.map((p) => ({ team_id: scope.teamId, player_id: p.id })))
+          if (linkErr) throw new Error(linkErr.message)
+        }
+      }
+
+      const gameIds = new Map<string, string>()
+      for (const g of todo) if (g.existingId) gameIds.set(g.key, g.existingId)
+      const toCreate = todo.filter((g) => !g.existingId)
+      if (toCreate.length) {
+        const { data, error: err } = await supabase
+          .from('games')
+          .insert(toCreate.map((g) => ({
+            opponent: g.opponent, played_on: g.played_on, location: null, notes: null, ...teamColumns(),
+          })))
+          .select()
+        if (err) throw new Error(err.message)
+        for (const g of data as Game[]) gameIds.set(gameKey(g.played_on, g.opponent), g.id)
+      }
+
+      const playerId = (key: string) => (key.startsWith('id:') ? key.slice(3) : newIds.get(key))
+      const rows = todo.flatMap((g) =>
+        g.events.map((e) => ({
+          game_id: gameIds.get(g.key),
+          player_id: playerId(e.playerKey),
+          stat: e.stat,
+          period: e.period,
+        })),
+      )
+      if (rows.some((r) => !r.game_id || !r.player_id)) throw new Error('could not match created players or games')
+
+      const CHUNK = 500
+      for (let i = 0; i < rows.length; i += CHUNK) {
+        const { error: err } = await supabase.from('stat_events').insert(rows.slice(i, i + CHUNK))
+        if (err) {
+          throw new Error(
+            `${err.message} (${i} of ${rows.length} stats saved — delete the imported games and try again)`,
+          )
+        }
+      }
+      return { games: todo.length, players: plan.newPlayers.length, events: rows.length }
+    } catch (e) {
+      error.value = `Import failed: ${(e as Error).message}`
+      return null
+    } finally {
+      await Promise.all([fetchPlayers(), fetchGames(), fetchAllEvents()])
+    }
+  }
+
   return {
+    importStats,
     players,
     scoutPlayers,
     games,

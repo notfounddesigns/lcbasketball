@@ -22,6 +22,7 @@ video examples, track live game stats, and export box scores to CSV.
 - **Stat tracking** — roster + games, tap-to-record stat events (append-only
   audit trail), a box score that aggregates live.
 - **Export** — one-click CSV of the current game's box score.
+- **Import** — load box scores from a CSV (see [CSV import](#csv-import)).
 
 ## Setup
 
@@ -125,6 +126,34 @@ than as running totals, so the box score is always a pure function of the log
 and nothing is destructively overwritten. "Undo" deletes the player's most
 recent event. Points are derived (FT=1, FG=2, 3PT=3); a made three also counts
 toward FG made/attempted, matching standard box-score convention.
+
+## CSV import
+
+**Stats → Import** (coaches and admins) takes the same columns the box-score
+export writes. The sheet's **Download template** button gives a blank copy
+pre-filled with the current team's roster:
+
+```
+Date,Opponent,No,Player,PTS,FGM,FGA,3PM,3PA,FTM,FTA,OREB,DREB,REB,AST,STL,BLK,TOV,PF
+```
+
+- One row per player per game. Rows sharing a Date + Opponent form one game.
+  An optional `Period` column (`1`–`4`, `OT`, `OT2`…) splits a game into
+  periods. A single-period export includes it.
+- `Date`: `YYYY-MM-DD` or `M/D/YYYY`. FGM/FGA include threes. Blank cells
+  count as 0, and rows with no stats are skipped.
+- PTS and REB are derived, so they're only used as a check. If REB is given
+  without OREB/DREB, the rebounds are recorded as defensive (with a warning).
+- Everything goes to the current team. Players are matched against its roster
+  by name (ignoring case), or by number when the name cell is blank. Unknown
+  names are added to the roster. Scouted players and scouting reports are
+  never matched.
+- Totals are expanded into individual stat events (`src/lib/stats-import.ts`),
+  so imported games behave like tracked ones, without shot-chart locations.
+- The whole file is validated first. Any error blocks the import, and the
+  errors are listed by line. A game that already exists *and has stats* is
+  skipped, so re-importing a file never double-counts. Delete the game to
+  re-import it.
 
 ## Auth model
 

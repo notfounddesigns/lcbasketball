@@ -1,4 +1,4 @@
-import type { BoxScoreRow, Player, StatEvent, StatType } from '@/types'
+import type { BoxScoreRow, Game, Player, StatEvent, StatType } from '@/types'
 
 // Full names, for notifications.
 export const STAT_LABELS: Record<StatType, string> = {
@@ -120,20 +120,47 @@ export function buildSeasonStats(roster: Player[], evts: StatEvent[]): SeasonRow
   })
 }
 
-export function boxScoreToCsv(rows: BoxScoreRow[], gameLabel: string): string {
-  const header = [
-    'Game', 'No', 'Player', 'PTS', 'FGM', 'FGA', '3PM', '3PA', 'FTM', 'FTA',
-    'OREB', 'DREB', 'REB', 'AST', 'STL', 'BLK', 'TOV', 'PF',
-  ]
-  const lines = rows.map((r) =>
-    [
-      gameLabel, r.number ?? '', r.name, r.pts, r.fgm, r.fga, r.tpm, r.tpa,
+/**
+ * Column order shared by the box-score export and the import template, so an
+ * exported game can be re-imported as-is. FGM/FGA include threes; PTS and REB
+ * are derived on import and only used as a cross-check.
+ */
+export const STATS_CSV_COLUMNS = [
+  'Date', 'Opponent', 'No', 'Player', 'PTS', 'FGM', 'FGA', '3PM', '3PA', 'FTM', 'FTA',
+  'OREB', 'DREB', 'REB', 'AST', 'STL', 'BLK', 'TOV', 'PF',
+] as const
+
+type CsvValue = string | number | null | undefined
+
+function csvCell(v: CsvValue): string {
+  const s = v == null ? '' : String(v)
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+
+export function toCsv(rows: CsvValue[][]): string {
+  return rows.map((r) => r.map(csvCell).join(',')).join('\n')
+}
+
+/**
+ * One line per player in the import template's columns. Pass `period` when the
+ * rows cover a single period: a Period column is added after Opponent, so the
+ * file re-imports into that period rather than as the whole game.
+ */
+export function boxScoreToCsv(
+  rows: BoxScoreRow[],
+  game: Pick<Game, 'opponent' | 'played_on'>,
+  period?: number,
+): string {
+  const header: string[] = [...STATS_CSV_COLUMNS]
+  if (period != null) header.splice(2, 0, 'Period')
+  return toCsv([
+    header,
+    ...rows.map((r) => [
+      game.played_on, game.opponent, ...(period != null ? [periodLabel(period)] : []),
+      r.number, r.name, r.pts, r.fgm, r.fga, r.tpm, r.tpa,
       r.ftm, r.fta, r.oreb, r.dreb, r.reb, r.ast, r.stl, r.blk, r.tov, r.pf,
-    ]
-      .map((v) => (typeof v === 'string' && v.includes(',') ? `"${v}"` : v))
-      .join(','),
-  )
-  return [header.join(','), ...lines].join('\n')
+    ]),
+  ])
 }
 
 export function seasonStatsToCsv(rows: SeasonRow[]): string {
@@ -153,7 +180,8 @@ export function seasonStatsToCsv(rows: SeasonRow[]): string {
 }
 
 export function downloadCsv(filename: string, csv: string) {
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+  // BOM so Excel opens non-ASCII names as UTF-8.
+  const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url

@@ -18,8 +18,9 @@ import ScoutReportView from '@/components/ScoutReportView.vue'
 import ScoutTeamView from '@/components/ScoutTeamView.vue'
 import SeasonStatsTable from '@/components/SeasonStatsTable.vue'
 import StatFlash from '@/components/StatFlash.vue'
+import StatsImportSheet from '@/components/StatsImportSheet.vue'
 import TrashIcon from '@heroicons/vue/24/outline/TrashIcon'
-import { ArchiveBoxIcon, ArrowDownTrayIcon, ArrowLeftIcon, ArrowUturnUpIcon, ArrowUturnLeftIcon, ChartBarIcon, CheckIcon, ChevronUpIcon, DocumentTextIcon, FolderArrowDownIcon, PencilIcon, PlusIcon, StarIcon, UserGroupIcon, UserPlusIcon, XMarkIcon } from '@heroicons/vue/24/outline'
+import { ArchiveBoxIcon, ArrowDownTrayIcon, ArrowLeftIcon, ArrowUpTrayIcon, ArrowUturnUpIcon, ArrowUturnLeftIcon, ChartBarIcon, CheckIcon, ChevronUpIcon, DocumentTextIcon, FolderArrowDownIcon, PencilIcon, PlusIcon, StarIcon, UserGroupIcon, UserPlusIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import { StarIcon as StarSolidIcon } from '@heroicons/vue/24/solid'
 
 const {
@@ -58,6 +59,8 @@ const mode = computed<Mode>({
     router.replace({ query: m === 'game' ? {} : { mode: m } })
   },
 })
+
+const showImportSheet = ref(false)
 
 const activeGame = ref<Game | null>(null)
 // The tracker shows on the tab its game belongs to: our games on Game,
@@ -612,8 +615,11 @@ watch(events, (curr) => {
 function exportCsv() {
   if (!activeGame.value) return
   const period = boxPeriod.value === 'all' ? '' : ` ${periodLabel(boxPeriod.value)}`
-  const label = `${activeGame.value.opponent} ${activeGame.value.played_on}${period}`
-  const csv = boxScoreToCsv(shownBoxScore.value, label)
+  const csv = boxScoreToCsv(
+    shownBoxScore.value,
+    activeGame.value,
+    boxPeriod.value === 'all' ? undefined : boxPeriod.value,
+  )
   downloadCsv(`boxscore-${activeGame.value.opponent}-${activeGame.value.played_on}${period.replace(' ', '-')}.csv`, csv)
 }
 
@@ -894,6 +900,12 @@ watch(
 
       <button
         v-if="mode === 'game' && !inGame && canEdit"
+        class="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs bg-ink-500 hover:bg-ink-500/90 sm:px-3"
+        title="Import stats from CSV" aria-label="Import stats from CSV"
+        @click="showImportSheet = true"
+      ><ArrowUpTrayIcon class="h-5 w-5" /><span class="hidden sm:inline">Import</span></button>
+      <button
+        v-if="mode === 'game' && !inGame && canEdit"
         class="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs bg-rim hover:bg-rim/80 sm:px-3"
         title="New game" aria-label="New game"
         @click="openNewGameSheet"
@@ -936,7 +948,7 @@ watch(
       <!-- No open game: game cards grid -->
       <template v-else-if="!inGame">
         <div v-if="!ourGames.length" class="flex h-48 items-center justify-center rounded-2xl border border-dashed border-ink-700 text-sm text-ink-500">
-          <template v-if="canEdit">No games yet — tap <strong class="mx-1 text-chalk">New Game</strong> to start tracking.</template>
+          <template v-if="canEdit">No games yet — tap <strong class="mx-1 text-chalk">New Game</strong> to start tracking, or <strong class="mx-1 text-chalk">Import</strong> a CSV.</template>
           <template v-else>No games yet.</template>
         </div>
         <div v-else class="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -1326,6 +1338,8 @@ watch(
       </div>
     </template>
   </section>
+
+  <StatsImportSheet :open="showImportSheet" @close="showImportSheet = false" />
 
   <!-- New Game sheet: slides down from top -->
   <Teleport to="body">
