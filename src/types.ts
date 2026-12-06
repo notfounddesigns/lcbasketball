@@ -141,6 +141,19 @@ export interface StatEvent {
   created_at: string
 }
 
+/** Counting stats a season-totals row carries (FGM/FGA include threes). */
+export const TOTAL_FIELDS = [
+  'fgm', 'fga', 'tpm', 'tpa', 'ftm', 'fta', 'oreb', 'dreb', 'ast', 'stl', 'blk', 'tov', 'pf',
+] as const
+export type TotalField = (typeof TOTAL_FIELDS)[number]
+
+/**
+ * A player's totals over games that aren't in the app (imported from a CSV
+ * without a date or opponent). Added to the season numbers; one row per
+ * player per team, replaced when re-imported.
+ */
+export type SeasonTotal = { team_id: string; player_id: string; gp: number } & Record<TotalField, number>
+
 // ---------- Shot chart ----------
 export interface ShotEvent {
   id: string

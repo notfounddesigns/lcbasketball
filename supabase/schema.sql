@@ -775,3 +775,40 @@ $$;
 -- live box score. Not a foreign key (arrays can't be), so a deleted player's id
 -- may linger here — the app ignores ids that aren't on the roster.
 alter table public.games add column if not exists starters uuid[] not null default '{}';
+
+-- ============================================================
+-- Migration: imported season totals
+-- Apply in: Supabase Dashboard → SQL Editor → New query → Run
+-- ============================================================
+
+-- A player's totals over games that aren't in the app, imported from a CSV
+-- row with no date or opponent. Added to the season stats only, never to a
+-- game. One row per player per team; re-importing replaces it.
+create table if not exists public.season_totals (
+  team_id    uuid not null references public.teams(id) on delete cascade,
+  player_id  uuid not null references public.players(id) on delete cascade,
+  gp         int  not null check (gp >= 1),
+  fgm  int not null default 0 check (fgm  >= 0),
+  fga  int not null default 0 check (fga  >= fgm),
+  tpm  int not null default 0 check (tpm  >= 0 and tpm <= fgm),
+  tpa  int not null default 0 check (tpa  >= tpm and tpa <= fga),
+  ftm  int not null default 0 check (ftm  >= 0),
+  fta  int not null default 0 check (fta  >= ftm),
+  oreb int not null default 0 check (oreb >= 0),
+  dreb int not null default 0 check (dreb >= 0),
+  ast  int not null default 0 check (ast  >= 0),
+  stl  int not null default 0 check (stl  >= 0),
+  blk  int not null default 0 check (blk  >= 0),
+  tov  int not null default 0 check (tov  >= 0),
+  pf   int not null default 0 check (pf   >= 0),
+  updated_at timestamptz not null default now(),
+  primary key (team_id, player_id)
+);
+alter table public.season_totals enable row level security;
+
+drop policy if exists season_totals_select on public.season_totals;
+drop policy if exists season_totals_write  on public.season_totals;
+create policy season_totals_select on public.season_totals for select to authenticated
+  using (public.can_view_team(team_id));
+create policy season_totals_write  on public.season_totals for all    to authenticated
+  using (public.can_edit_team(team_id)) with check (public.can_edit_team(team_id));

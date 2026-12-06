@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import type { Player, StatEvent, StatType } from '@/types'
+import type { Player, SeasonTotal, StatEvent, StatType } from '@/types'
 import {
   boxScoreToCsv,
   buildBoxScore,
   buildSeasonStats,
   formatPct,
   periodLabel,
+  seasonGameCount,
   seasonStatsToCsv,
   teamTotals,
 } from '@/lib/stats-utils'
@@ -124,5 +125,25 @@ describe('formatPct', () => {
   it('rounds to one decimal and dashes out zero attempts', () => {
     expect(formatPct(1, 3)).toBe('33.3%')
     expect(formatPct(0, 0)).toBe('—')
+  })
+})
+
+describe('season totals', () => {
+  const total: SeasonTotal = {
+    team_id: 't1', player_id: 'p1', gp: 4,
+    fgm: 10, fga: 20, tpm: 2, tpa: 6, ftm: 5, fta: 8, oreb: 3, dreb: 7, ast: 6, stl: 2, blk: 1, tov: 4, pf: 9,
+  }
+
+  it('adds imported totals to tracked stats and games played', () => {
+    const rows = buildSeasonStats(roster, [ev('p1', 'fg_made', 'g9'), ev('p1', 'assist', 'g9')], [total])
+    expect(rows[0]).toMatchObject({
+      gp: 5, pts: 2 + 27, fgm: 11, fga: 21, tpm: 2, ftm: 5, reb: 10, ast: 7, pf: 9, ppg: 5.8,
+    })
+    expect(rows[1]).toMatchObject({ gp: 0, pts: 0 })
+  })
+
+  it('counts team games as tracked games plus the most imported GP', () => {
+    expect(seasonGameCount([{ game_id: 'a' }, { game_id: 'a' }, { game_id: 'b' }], [{ gp: 4 }, { gp: 6 }])).toBe(8)
+    expect(seasonGameCount([], [])).toBe(0)
   })
 })

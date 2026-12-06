@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useStats } from '@/composables/useStats'
 import { useToast } from '@/composables/useToast'
+import { useConfirm } from '@/composables/useConfirm'
 import { buildImportPlan, statsTemplateCsv } from '@/lib/stats-import'
 import { downloadCsv, playerLabel } from '@/lib/stats-utils'
 import { ArrowDownTrayIcon, DocumentArrowUpIcon } from '@heroicons/vue/24/outline'
@@ -9,8 +10,9 @@ import { ArrowDownTrayIcon, DocumentArrowUpIcon } from '@heroicons/vue/24/outlin
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
-const { players, games, allEvents, error, importStats } = useStats()
+const { players, games, allEvents, seasonTotals, error, importStats, clearSeasonTotals } = useStats()
 const { toast } = useToast()
+const { confirm } = useConfirm()
 
 const MAX_ISSUES_SHOWN = 15
 
@@ -21,12 +23,44 @@ const fileInput = ref<HTMLInputElement | null>(null)
 
 // Recomputed if the roster or games change while the sheet is open.
 const plan = computed(() =>
-  csvText.value == null ? null : buildImportPlan(csvText.value, players.value, games.value, allEvents.value),
+  csvText.value == null
+    ? null
+    : buildImportPlan(csvText.value, players.value, games.value, allEvents.value, seasonTotals.value),
 )
 const importable = computed(() => plan.value?.games.filter((g) => !g.skipped) ?? [])
+const totalsCount = computed(() => plan.value?.totals.length ?? 0)
 const canImport = computed(
-  () => !!plan.value && !plan.value.errors.length && importable.value.length > 0 && !importing.value,
+  () =>
+    !!plan.value && !plan.value.errors.length && (importable.value.length > 0 || totalsCount.value > 0)
+    && !importing.value,
 )
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+const importLabel = computed(() => {
+  const parts = []
+  if (importable.value.length) parts.push(plural(importable.value.length, 'game'))
+  if (totalsCount.value) parts.push(`season totals for ${plural(totalsCount.value, 'player')}`)
+  return parts.length ? `Import ${parts.join(' + ')}` : 'Import'
+})
+
+// Names for the season-totals preview: roster players by id, new ones by name.
+function totalPlayerName(key: string) {
+  if (key.startsWith('id:')) {
+    const p = players.value.find((x) => x.id === key.slice(3))
+    return p ? playerLabel(p) : 'Unknown'
+  }
+  const p = plan.value?.newPlayers.find((x) => x.key === key)
+  return p ? playerLabel(p) : key
+}
+
+async function onClearTotals() {
+  const ok = await confirm({
+    title: 'Clear season totals',
+    message: `Remove the imported season totals for ${plural(seasonTotals.value.length, 'player')}? Tracked and imported games are not affected.`,
+    confirmText: 'Clear',
+    tone: 'danger',
+  })
+  if (ok && (await clearSeasonTotals())) toast('Season totals cleared')
+}
 
 function reset() {
   fileName.value = null
@@ -60,8 +94,10 @@ async function onImport() {
       toast('Import failed', 'error')
       return
     }
-    const parts = [`${res.games} game${res.games === 1 ? '' : 's'}`, `${res.events} stats`]
-    if (res.players) parts.push(`${res.players} new player${res.players === 1 ? '' : 's'}`)
+    const parts = []
+    if (res.games) parts.push(plural(res.games, 'game'), `${res.events} stats`)
+    if (res.totals) parts.push(`season totals for ${plural(res.totals, 'player')}`)
+    if (res.players) parts.push(plural(res.players, 'new player'))
     toast(`Imported ${parts.join(', ')}`, 'success', 4000)
     emit('close')
   } finally {
@@ -99,15 +135,28 @@ async function onImport() {
           <!-- Step 1: template -->
           <div class="card p-3">
             <p class="label">1. Fill in the template</p>
+            <p class="mb-2 text-xs leading-relaxed text-ink-500">
+              <strong class="text-chalk">Single games:</strong> one row per player per game, with
+              <strong class="text-chalk">Date</strong> and <strong class="text-chalk">Opponent</strong>
+              filled in. Leave GP blank. Box-score exports use this format too.
+            </p>
+            <p class="mb-2 text-xs leading-relaxed text-ink-500">
+              <strong class="text-chalk">Several games at once:</strong> leave Date and Opponent blank
+              and fill in <strong class="text-chalk">GP</strong> with each player's totals over those
+              games. These count toward season stats only, not toward any game. Only use them for games
+              not tracked in the app. Re-importing a player's totals replaces the earlier ones.
+            </p>
             <p class="mb-3 text-xs leading-relaxed text-ink-500">
-              One row per player per game, with <strong class="text-chalk">Date</strong> and
-              <strong class="text-chalk">Opponent</strong> on every row. FGM/FGA include threes.
-              PTS and REB are optional checks. Rows with no stats are skipped, and players not
-              on the roster are added. Box-score exports use this format too.
+              FGM/FGA include threes. PTS and REB are optional checks. Rows with no stats are skipped,
+              and players not on the roster are added.
             </p>
             <button class="btn-ghost text-xs" @click="downloadTemplate">
               <ArrowDownTrayIcon class="h-4 w-4" />Download template
             </button>
+            <p v-if="seasonTotals.length" class="mt-3 flex items-center gap-2 text-xs text-ink-500">
+              <span class="grow">Season totals imported for {{ plural(seasonTotals.length, 'player') }}.</span>
+              <button class="btn-ghost py-1 text-xs" @click="onClearTotals">Clear</button>
+            </p>
           </div>
 
           <!-- Step 2: file -->
@@ -150,7 +199,7 @@ async function onImport() {
 
               <div class="card p-3">
                 <p class="label">3. Review</p>
-                <ul class="space-y-1.5">
+                <ul v-if="plan.games.length" class="space-y-1.5">
                   <li v-for="g in plan.games" :key="g.key" class="flex items-center gap-2 text-xs">
                     <span class="grow" :class="g.skipped ? 'text-ink-500 line-through' : ''">
                       <span class="font-semibold">vs {{ g.opponent }}</span>
@@ -170,6 +219,21 @@ async function onImport() {
                 <p v-if="plan.games.some((g) => g.skipped)" class="mt-2 text-xs text-ink-500">
                   Skipped games already have recorded stats. To re-import one, delete it first.
                 </p>
+                <template v-if="plan.totals.length">
+                  <p class="mb-1.5 text-xs font-semibold" :class="plan.games.length ? 'mt-3' : ''">
+                    Season totals <span class="font-normal text-ink-500">· not tied to a game</span>
+                  </p>
+                  <ul class="space-y-1.5">
+                    <li v-for="t in plan.totals" :key="t.playerKey" class="flex items-center gap-2 text-xs">
+                      <span class="grow font-semibold">{{ totalPlayerName(t.playerKey) }}</span>
+                      <span class="font-mono text-ink-500">{{ t.gp }} GP · {{ t.points }} pts</span>
+                      <span
+                        class="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase"
+                        :class="t.replaces ? 'bg-away/20 text-chalk' : 'bg-home/20 text-home'"
+                      >{{ t.replaces ? 'Replaces' : 'New' }}</span>
+                    </li>
+                  </ul>
+                </template>
                 <p v-if="plan.newPlayers.length" class="mt-2 text-xs text-ink-500">
                   Adds to roster:
                   <span class="text-chalk">{{ plan.newPlayers.map(playerLabel).join(', ') }}</span>
@@ -183,11 +247,7 @@ async function onImport() {
           </p>
 
           <button class="btn-primary py-3 text-sm font-semibold" :disabled="!canImport" @click="onImport">
-            {{ importing
-              ? 'Importing…'
-              : importable.length
-                ? `Import ${importable.length} game${importable.length === 1 ? '' : 's'}`
-                : 'Import' }}
+            {{ importing ? 'Importing…' : importLabel }}
           </button>
         </div>
       </div>

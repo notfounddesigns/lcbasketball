@@ -134,12 +134,24 @@ export writes. The sheet's **Download template** button gives a blank copy
 pre-filled with the current team's roster:
 
 ```
-Date,Opponent,No,Player,PTS,FGM,FGA,3PM,3PA,FTM,FTA,OREB,DREB,REB,AST,STL,BLK,TOV,PF
+Date,Opponent,GP,No,Player,PTS,FGM,FGA,3PM,3PA,FTM,FTA,OREB,DREB,REB,AST,STL,BLK,TOV,PF
 ```
 
-- One row per player per game. Rows sharing a Date + Opponent form one game.
-  An optional `Period` column (`1`–`4`, `OT`, `OT2`…) splits a game into
-  periods. A single-period export includes it.
+- **Game rows:** one row per player per game. Rows sharing a Date + Opponent
+  form one game. GP is left blank (or `1`). An optional `Period` column
+  (`1`–`4`, `OT`, `OT2`…) splits a game into periods. A single-period export
+  includes it.
+- **Season-totals rows:** leave Date and Opponent blank and fill in `GP`. The
+  row holds that player's totals over several games. These are stored in
+  `season_totals`, one row per player per team, and added only to the season
+  stats (counts and GP), never to a game, so they have no box score, period
+  or shot chart. Use them only for games that aren't tracked in the app, or
+  they're counted twice. Re-importing a player's totals replaces the earlier
+  ones, and **Clear** in the import sheet removes them all. The team's GP in
+  the season footer is tracked games plus the highest GP among the imported
+  totals. A file can mix both kinds of row, and a file of totals only needs
+  `GP` and `Player` (or `No`). Needs the *imported season totals* migration in
+  `supabase/schema.sql`.
 - `Date`: `YYYY-MM-DD` or `M/D/YYYY`. FGM/FGA include threes. Blank cells
   count as 0, and rows with no stats are skipped.
 - PTS and REB are derived, so they're only used as a check. If REB is given

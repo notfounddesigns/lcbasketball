@@ -9,7 +9,7 @@ import { useToast } from '@/composables/useToast'
 import { useAccess } from '@/composables/useAccess'
 import {
   buildBoxScore, buildSeasonStats, boxScoreToCsv, compareByNumber, downloadCsv, formatPct,
-  periodLabel, playerLabel, seasonStatsToCsv, STAT_LABELS, STAT_SHORT_LABELS, teamTotals,
+  periodLabel, playerLabel, seasonGameCount, seasonStatsToCsv, STAT_LABELS, STAT_SHORT_LABELS, teamTotals,
 } from '@/lib/stats-utils'
 import ShotChart from '@/components/ShotChart.vue'
 import PlaysView from '@/views/PlaysView.vue'
@@ -24,8 +24,8 @@ import { ArchiveBoxIcon, ArrowDownTrayIcon, ArrowLeftIcon, ArrowUpTrayIcon, Arro
 import { StarIcon as StarSolidIcon } from '@heroicons/vue/24/solid'
 
 const {
-  players, scoutPlayers, games, events, allEvents, error,
-  fetchPlayers, fetchGames, fetchEvents, fetchAllEvents,
+  players, scoutPlayers, games, events, allEvents, seasonTotals, error,
+  fetchPlayers, fetchGames, fetchEvents, fetchAllEvents, fetchSeasonTotals,
   addPlayer, updatePlayer,
   createGame, updateGame, deleteGame,
   recordStat, undoLastFor,
@@ -108,7 +108,7 @@ watch([activeGame, activePeriod], ([g, period]) => {
 })
 
 onMounted(async () => {
-  await Promise.all([fetchPlayers(), fetchGames(), fetchAllEvents()])
+  await Promise.all([fetchPlayers(), fetchGames(), fetchAllEvents(), fetchSeasonTotals()])
   const live = readLiveGame()
   const game = live && games.value.find((g) => g.id === live.gameId)
   if (game && !activeGame.value && canEdit.value) {
@@ -629,8 +629,19 @@ const seasonEvents = computed(() => {
   return allEvents.value.filter((e) => !scoutIds.has(e.game_id))
 })
 
+// Retired players stay in the season table if they have tracked stats or
+// imported season totals.
+const seasonRoster = computed(() => {
+  const withTotals = new Set(seasonTotals.value.map((t) => t.player_id))
+  return [
+    ...rosterFor(seasonEvents.value, players.value),
+    ...players.value.filter((p) => p.active === false && withTotals.has(p.id)),
+  ].filter((p, i, all) => all.indexOf(p) === i)
+})
+const hasSeasonData = computed(() => seasonEvents.value.length > 0 || seasonTotals.value.length > 0)
+
 function exportSeasonCsv() {
-  const csv = seasonStatsToCsv(buildSeasonStats(rosterFor(seasonEvents.value, players.value), seasonEvents.value))
+  const csv = seasonStatsToCsv(seasonStats.value)
   downloadCsv(`season-stats-${new Date().toLocaleDateString('en-CA')}.csv`, csv)
 }
 
@@ -784,8 +795,8 @@ const scoutingView = computed<'reports' | 'plays'>({
 })
 
 // ----- season stats -----
-const seasonStats = computed(() => buildSeasonStats(rosterFor(seasonEvents.value, players.value), seasonEvents.value))
-const seasonGames = computed(() => new Set(seasonEvents.value.map((e) => e.game_id)).size)
+const seasonStats = computed(() => buildSeasonStats(seasonRoster.value, seasonEvents.value, seasonTotals.value))
+const seasonGames = computed(() => seasonGameCount(seasonEvents.value, seasonTotals.value))
 
 // Season shot chart / heat map across all our games; tap a player to filter.
 const seasonShots = ref<ShotEvent[]>([])
@@ -893,7 +904,7 @@ watch(
         v-if="mode === 'season'"
         class="inline-flex items-center justify-center gap-1 rounded-md px-3 bg-ink-500 py-1.5 text-xs hover:bg-ink-500/90 disabled:opacity-40"
         title="Export season CSV"
-        :disabled="!seasonEvents.length"
+        :disabled="!hasSeasonData"
         @click="exportSeasonCsv">
         <FolderArrowDownIcon class="h-5 w-5" />Export
       </button>
@@ -1311,7 +1322,7 @@ watch(
         <div class="card min-w-0 overflow-x-auto p-4 lg:w-1/2">
           <h2 class="mb-1 font-stencil font-bold">Season Stats</h2>
           <p class="mb-4 text-xs text-ink-500">
-            Aggregated across all recorded games. {{ seasonPlayerId ? 'The shot chart shows the selected player.' : 'Tap a player to chart their shots.' }}
+            Aggregated across all recorded games{{ seasonTotals.length ? ', plus imported season totals' : '' }}. {{ seasonPlayerId ? 'The shot chart shows the selected player.' : 'Tap a player to chart their shots.' }}
           </p>
           <div class="min-w-[640px]">
             <SeasonStatsTable

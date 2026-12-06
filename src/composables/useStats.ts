@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { supabase, isSupabaseConfigured } from '@/lib/supabase'
-import type { Game, Player, StatEvent, StatType, SubEvent } from '@/types'
+import type { Game, Player, SeasonTotal, StatEvent, StatType, SubEvent } from '@/types'
 import { useAccess } from '@/composables/useAccess'
 import { gameKey, newPlayerKey, type ImportPlan } from '@/lib/stats-import'
 
@@ -8,6 +8,8 @@ export interface ImportResult {
   games: number
   players: number
   events: number
+  /** Players whose season totals were written. */
+  totals: number
 }
 
 const { teamScope, teamColumns, migrated, currentTeamId } = useAccess()
@@ -23,6 +25,8 @@ const games = ref<Game[]>([])
 const events = ref<StatEvent[]>([])
 const allEvents = ref<StatEvent[]>([])
 const subEvents = ref<SubEvent[]>([])
+// Imported multi-game totals for the current team (games not in the app).
+const seasonTotals = ref<SeasonTotal[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
 
@@ -197,6 +201,29 @@ export function useStats() {
     allEvents.value = rows
   }
 
+  // Season totals live in their own table (added by a later migration). Until
+  // it exists the select fails; season stats then just come from tracked games.
+  async function fetchSeasonTotals() {
+    if (!isSupabaseConfigured) return
+    const scope = await teamScope()
+    if (scope.skip || !scope.teamId) {
+      seasonTotals.value = []
+      return
+    }
+    const { data, error: err } = await supabase.from('season_totals').select('*').eq('team_id', scope.teamId)
+    seasonTotals.value = err ? [] : ((data ?? []) as SeasonTotal[])
+  }
+
+  /** Remove every imported season total for the current team. */
+  async function clearSeasonTotals(): Promise<boolean> {
+    const scope = await teamScope()
+    if (!scope.teamId) return false
+    const { error: err } = await supabase.from('season_totals').delete().eq('team_id', scope.teamId)
+    if (err) { error.value = err.message; return false }
+    seasonTotals.value = []
+    return true
+  }
+
   // Append-only: record one stat event (the audit trail). Undo deletes the last.
   async function recordStat(
     gameId: string,
@@ -283,17 +310,19 @@ export function useStats() {
 
   /**
    * Write a validated CSV import for the current team: create missing players
-   * (linked to the team's roster) and games, then the expanded stat events.
+   * (linked to the team's roster) and games, then the expanded stat events and
+   * any season totals (replacing those players' earlier totals).
    * Supabase has no client-side transactions, so a failure partway leaves what
    * was already written; the error says how far it got.
    */
   async function importStats(plan: ImportPlan): Promise<ImportResult | null> {
     const todo = plan.games.filter((g) => !g.skipped)
-    if (plan.errors.length || !todo.length) return null
+    if (plan.errors.length || (!todo.length && !plan.totals.length)) return null
     error.value = null
     try {
       const scope = await teamScope()
       if (scope.skip) throw new Error('pick a team first')
+      if (plan.totals.length && !scope.teamId) throw new Error('season totals need the teams migration')
 
       const newIds = new Map<string, string>()
       if (plan.newPlayers.length) {
@@ -337,6 +366,23 @@ export function useStats() {
       )
       if (rows.some((r) => !r.game_id || !r.player_id)) throw new Error('could not match created players or games')
 
+      // Totals first: an upsert is safe to repeat, so a failure in the event
+      // writes below can be retried without double-counting these.
+      if (plan.totals.length) {
+        const totalRows = plan.totals.map((t) => ({
+          team_id: scope.teamId,
+          player_id: playerId(t.playerKey),
+          gp: t.gp,
+          ...t.counts,
+          updated_at: new Date().toISOString(),
+        }))
+        if (totalRows.some((r) => !r.player_id)) throw new Error('could not match created players')
+        const { error: err } = await supabase
+          .from('season_totals')
+          .upsert(totalRows, { onConflict: 'team_id,player_id' })
+        if (err) throw new Error(`${err.message} (season totals not saved)`)
+      }
+
       const CHUNK = 500
       for (let i = 0; i < rows.length; i += CHUNK) {
         const { error: err } = await supabase.from('stat_events').insert(rows.slice(i, i + CHUNK))
@@ -346,17 +392,20 @@ export function useStats() {
           )
         }
       }
-      return { games: todo.length, players: plan.newPlayers.length, events: rows.length }
+      return { games: todo.length, players: plan.newPlayers.length, events: rows.length, totals: plan.totals.length }
     } catch (e) {
       error.value = `Import failed: ${(e as Error).message}`
       return null
     } finally {
-      await Promise.all([fetchPlayers(), fetchGames(), fetchAllEvents()])
+      await Promise.all([fetchPlayers(), fetchGames(), fetchAllEvents(), fetchSeasonTotals()])
     }
   }
 
   return {
     importStats,
+    seasonTotals,
+    fetchSeasonTotals,
+    clearSeasonTotals,
     players,
     scoutPlayers,
     games,

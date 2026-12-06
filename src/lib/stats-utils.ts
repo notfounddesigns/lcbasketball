@@ -1,4 +1,4 @@
-import type { BoxScoreRow, Game, Player, StatEvent, StatType } from '@/types'
+import { TOTAL_FIELDS, type BoxScoreRow, type Game, type Player, type SeasonTotal, type StatEvent, type StatType } from '@/types'
 
 // Full names, for notifications.
 export const STAT_LABELS: Record<StatType, string> = {
@@ -96,7 +96,11 @@ export function buildBoxScore(roster: Player[], evts: StatEvent[]): BoxScoreRow[
   return [...rows.values()]
 }
 
-export function buildSeasonStats(roster: Player[], evts: StatEvent[]): SeasonRow[] {
+/**
+ * Season rows from tracked events plus any imported season totals (games that
+ * aren't in the app), which add to both the counts and GP.
+ */
+export function buildSeasonStats(roster: Player[], evts: StatEvent[], totals: SeasonTotal[] = []): SeasonRow[] {
   const base = buildBoxScore(roster, evts)
   // Count unique game_ids per player
   const gpMap = new Map<string, Set<string>>()
@@ -104,8 +108,16 @@ export function buildSeasonStats(roster: Player[], evts: StatEvent[]): SeasonRow
     if (!gpMap.has(e.player_id)) gpMap.set(e.player_id, new Set())
     gpMap.get(e.player_id)!.add(e.game_id)
   }
+  const totalsBy = new Map(totals.map((t) => [t.player_id, t]))
+  for (const r of base) {
+    const t = totalsBy.get(r.player_id)
+    if (!t) continue
+    for (const k of TOTAL_FIELDS) r[k] += t[k]
+    r.pts += 2 * t.fgm + t.tpm + t.ftm
+    r.reb += t.oreb + t.dreb
+  }
   return base.map((r) => {
-    const gp = gpMap.get(r.player_id)?.size ?? 0
+    const gp = (gpMap.get(r.player_id)?.size ?? 0) + (totalsBy.get(r.player_id)?.gp ?? 0)
     const div = gp || 1
     return {
       ...r,
@@ -118,6 +130,15 @@ export function buildSeasonStats(roster: Player[], evts: StatEvent[]): SeasonRow
       ft_pct: r.fta ? Math.round((r.ftm / r.fta) * 1000) / 10 : 0,
     }
   })
+}
+
+/**
+ * Team games for the season: tracked games, plus the most games any one
+ * player has in imported season totals (the best estimate of how many
+ * untracked games those totals cover).
+ */
+export function seasonGameCount(evts: Pick<StatEvent, 'game_id'>[], totals: Pick<SeasonTotal, 'gp'>[] = []): number {
+  return new Set(evts.map((e) => e.game_id)).size + totals.reduce((m, t) => Math.max(m, t.gp), 0)
 }
 
 /**

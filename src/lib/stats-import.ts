@@ -1,21 +1,38 @@
-import type { Game, Player, StatEvent, StatType } from '@/types'
+import type { Game, Player, SeasonTotal, StatEvent, StatType, TotalField } from '@/types'
 import { compareByNumber, STATS_CSV_COLUMNS, toCsv } from '@/lib/stats-utils'
 
-// CSV box-score import. Each row is one player's totals for one game (or one
-// period of a game, if a Period column is present). Totals are expanded into
-// individual stat events so imported games behave like tracked ones.
+// CSV stats import. A row is one of:
+//  - a game row: one player's totals for one game (or one period of a game, if
+//    a Period column is present), identified by Date + Opponent. Totals are
+//    expanded into individual stat events so imported games behave like
+//    tracked ones.
+//  - a season-totals row: Date and Opponent left blank, GP filled in. One
+//    player's totals over several games that aren't in the app. Stored as a
+//    single per-player row and added to the season numbers only.
 //
 // Everything here is pure: buildImportPlan validates the whole file and
 // describes what would be written; useStats().importStats performs the writes.
 
-/** Blank template: the shared column header plus one row per active player. */
+/** The template's header: the box-score columns plus GP, for season-totals rows. */
+export const TEMPLATE_COLUMNS: readonly string[] = (() => {
+  const cols: string[] = [...STATS_CSV_COLUMNS]
+  cols.splice(cols.indexOf('Opponent') + 1, 0, 'GP')
+  return cols
+})()
+
+/** Blank template: the column header plus one row per active player. */
 export function statsTemplateCsv(roster: Player[]): string {
-  const blanks = Array<string>(STATS_CSV_COLUMNS.length - 4).fill('')
+  const at = (c: string) => TEMPLATE_COLUMNS.indexOf(c)
   const rows = roster
     .filter((p) => p.active !== false && !p.scout_team)
     .sort(compareByNumber)
-    .map((p) => ['', '', p.number, p.name, ...blanks])
-  return toCsv([[...STATS_CSV_COLUMNS], ...rows])
+    .map((p) => {
+      const row: (string | number | null)[] = TEMPLATE_COLUMNS.map(() => '')
+      row[at('No')] = p.number
+      row[at('Player')] = p.name
+      return row
+    })
+  return toCsv([[...TEMPLATE_COLUMNS], ...rows])
 }
 
 // ---------- CSV parsing ----------
@@ -67,13 +84,14 @@ const COUNT_FIELDS = [
   'oreb', 'dreb', 'reb', 'ast', 'stl', 'blk', 'tov', 'pf',
 ] as const
 type CountField = (typeof COUNT_FIELDS)[number]
-type Field = 'date' | 'opponent' | 'period' | 'number' | 'player' | CountField
+type Field = 'date' | 'opponent' | 'gp' | 'period' | 'number' | 'player' | CountField
 
 // Header names are matched case-insensitively with punctuation stripped, so
 // "3PM", "3pm" and "3-PM" all land on tpm.
 const HEADER_ALIASES: Record<Field, string[]> = {
   date: ['date', 'playedon', 'gamedate'],
   opponent: ['opponent', 'opp', 'vs'],
+  gp: ['gp', 'g', 'games', 'gamesplayed'],
   period: ['period', 'quarter', 'qtr'],
   number: ['no', 'number', 'num', 'jersey'],
   player: ['player', 'name', 'playername'],
@@ -104,7 +122,9 @@ const FIELD_LABEL: Record<CountField, string> = {
 }
 
 // Guards against a typo (or a stray formula) expanding into millions of events.
+// Season-totals rows are allowed MAX_COUNT per game played.
 const MAX_COUNT = 200
+const MAX_GP = 100
 const MAX_PERIOD = 9 // Q1–Q4 + up to five overtimes (OT, OT2, … OT5)
 
 function normHeader(h: string): string {
@@ -179,8 +199,19 @@ export interface NewPlayer {
   number: number | null
 }
 
+/** A player's totals over several games, from a row with no Date or Opponent. */
+export interface PlannedTotal {
+  playerKey: string
+  gp: number
+  points: number
+  counts: Record<TotalField, number>
+  /** The player already has imported season totals; these replace them. */
+  replaces: boolean
+}
+
 export interface ImportPlan {
   games: PlannedGame[]
+  totals: PlannedTotal[]
   newPlayers: NewPlayer[]
   errors: ImportIssue[]
   warnings: ImportIssue[]
@@ -197,8 +228,9 @@ export function buildImportPlan(
   roster: Player[],
   games: Game[],
   events: Pick<StatEvent, 'game_id'>[],
+  seasonTotals: Pick<SeasonTotal, 'player_id'>[] = [],
 ): ImportPlan {
-  const plan: ImportPlan = { games: [], newPlayers: [], errors: [], warnings: [], eventCount: 0 }
+  const plan: ImportPlan = { games: [], totals: [], newPlayers: [], errors: [], warnings: [], eventCount: 0 }
   const rows = parseCsv(text)
   if (!rows.length) {
     plan.errors.push({ line: 0, message: 'The file is empty.' })
@@ -211,15 +243,19 @@ export function buildImportPlan(
     const field = ALIAS_TO_FIELD.get(normHeader(h))
     if (field && !col.has(field)) col.set(field, i)
   })
+  // Date + Opponent identify a game; a file of season totals only needs GP.
+  const gameCols = col.has('date') && col.has('opponent')
   const missing = [
-    !col.has('date') && 'Date',
-    !col.has('opponent') && 'Opponent',
+    !gameCols && !col.has('gp') && (col.has('date') ? 'Opponent' : col.has('opponent') ? 'Date' : 'Date, Opponent'),
     !col.has('player') && !col.has('number') && 'Player',
   ].filter(Boolean)
   if (missing.length) {
+    const names = missing.join(', ')
     plan.errors.push({
       line: header.line,
-      message: `Missing column${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}. Start from the template.`,
+      message:
+        `Missing column${names.includes(',') ? 's' : ''}: ${names}` +
+        `${!gameCols && !col.has('gp') ? ' (or GP, for season totals)' : ''}. Start from the template.`,
     })
     return plan
   }
@@ -240,6 +276,8 @@ export function buildImportPlan(
   const planned = new Map<string, PlannedGame>()
   const newPlayers = new Map<string, NewPlayer>()
   const seenRows = new Map<string, number>() // game|player|period → first line
+  const totals = new Map<string, PlannedTotal & { line: number }>()
+  const hasTotals = new Set(seasonTotals.map((t) => `id:${t.player_id}`))
 
   for (const { line, cells } of body) {
     const get = (f: Field) => {
@@ -248,6 +286,20 @@ export function buildImportPlan(
     }
     const errs: string[] = []
 
+    // No Date and no Opponent (with a GP column present) = a season-totals row.
+    const dateRaw = get('date')
+    const opponent = get('opponent').replace(/\s+/g, ' ')
+    const isTotal = col.has('gp') && !dateRaw && !opponent
+    const gpRaw = get('gp')
+    let gp = 1
+    if (isTotal) {
+      const n = Number(gpRaw)
+      if (!gpRaw) errs.push('GP is required for season totals (or fill in Date and Opponent for a single game)')
+      else if (!Number.isInteger(n) || n < 1) errs.push(`GP must be a whole number of at least 1 (got "${gpRaw}")`)
+      else if (n > MAX_GP) errs.push(`GP of ${n} looks like a typo`)
+      else gp = n
+    }
+
     const counts = {} as Record<CountField, number | null>
     for (const f of COUNT_FIELDS) {
       const raw = get(f)
@@ -255,26 +307,30 @@ export function buildImportPlan(
       counts[f] = null
       if (raw === '') continue
       if (!Number.isInteger(n) || n < 0) errs.push(`${FIELD_LABEL[f]} must be a whole number (got "${raw}")`)
-      else if (n > MAX_COUNT) errs.push(`${FIELD_LABEL[f]} of ${n} looks like a typo`)
+      else if (n > MAX_COUNT * gp) errs.push(`${FIELD_LABEL[f]} of ${n} looks like a typo`)
       else counts[f] = n
     }
     // A player who didn't play (or an untouched template row) is just skipped.
     if (!errs.length && COUNT_FIELDS.every((f) => !counts[f])) continue
 
-    const dateRaw = get('date')
-    const playedOn = parseDate(dateRaw)
-    if (!dateRaw) errs.push('Date is required')
-    else if (!playedOn) errs.push(`Date "${dateRaw}" isn't valid — use YYYY-MM-DD or M/D/YYYY`)
-
-    const opponent = get('opponent').replace(/\s+/g, ' ')
-    if (!opponent) errs.push('Opponent is required')
-
+    let playedOn: string | null = null
     let period = 1
     const periodRaw = get('period')
-    if (periodRaw) {
-      const p = parsePeriod(periodRaw)
-      if (p == null) errs.push(`Period "${periodRaw}" must be 1–4, OT, OT2…`)
-      else period = p
+    if (isTotal) {
+      if (periodRaw) errs.push('Period only applies to a single game — clear it for season totals')
+    } else {
+      playedOn = parseDate(dateRaw)
+      if (!dateRaw) errs.push('Date is required')
+      else if (!playedOn) errs.push(`Date "${dateRaw}" isn't valid — use YYYY-MM-DD or M/D/YYYY`)
+      if (!opponent) errs.push('Opponent is required')
+      if (gpRaw && gpRaw !== '1') {
+        errs.push('GP is only for season totals — leave Date and Opponent blank on those rows')
+      }
+      if (periodRaw) {
+        const p = parsePeriod(periodRaw)
+        if (p == null) errs.push(`Period "${periodRaw}" must be 1–4, OT, OT2…`)
+        else period = p
+      }
     }
 
     const name = get('player').replace(/\s+/g, ' ')
@@ -332,12 +388,32 @@ export function buildImportPlan(
       else errs.push(`More than one roster player wears #${number} — add their name`)
     }
 
-    if (errs.length || !playedOn || !playerKey) {
+    if (errs.length || !playerKey || (!isTotal && !playedOn)) {
       for (const message of errs) plan.errors.push({ line, message })
       continue
     }
 
-    const key = gameKey(playedOn, opponent)
+    if (isTotal) {
+      const first = totals.get(playerKey)
+      if (first) {
+        plan.errors.push({ line, message: `Same player's season totals as line ${first.line}` })
+        continue
+      }
+      totals.set(playerKey, {
+        line,
+        playerKey,
+        gp,
+        points: pts,
+        counts: {
+          fgm, fga, tpm, tpa, ftm, fta, oreb, dreb,
+          ast: c('ast'), stl: c('stl'), blk: c('blk'), tov: c('tov'), pf: c('pf'),
+        },
+        replaces: hasTotals.has(playerKey),
+      })
+      continue
+    }
+
+    const key = gameKey(playedOn!, opponent)
     const dupKey = `${key}|${playerKey}|${period}`
     const firstLine = seenRows.get(dupKey)
     if (firstLine) {
@@ -352,7 +428,7 @@ export function buildImportPlan(
       g = {
         key,
         opponent: existing?.opponent ?? opponent,
-        played_on: playedOn,
+        played_on: playedOn!,
         existingId: existing?.id ?? null,
         skipped: !!existing && gamesWithStats.has(existing.id),
         playerKeys: new Set(),
@@ -384,10 +460,14 @@ export function buildImportPlan(
 
   plan.games = [...planned.values()].sort((a, b) => a.played_on.localeCompare(b.played_on))
   const toImport = plan.games.filter((g) => !g.skipped)
-  const usedKeys = new Set(toImport.flatMap((g) => [...g.playerKeys]))
+  plan.totals = [...totals.values()].map(({ line: _line, ...t }) => t)
+  const usedKeys = new Set([
+    ...toImport.flatMap((g) => [...g.playerKeys]),
+    ...plan.totals.map((t) => t.playerKey),
+  ])
   plan.newPlayers = [...newPlayers.values()].filter((p) => usedKeys.has(p.key))
   plan.eventCount = toImport.reduce((n, g) => n + g.events.length, 0)
-  if (!plan.errors.length && !plan.games.length) {
+  if (!plan.errors.length && !plan.games.length && !plan.totals.length) {
     plan.errors.push({ line: 0, message: 'No stats found — every row was blank or zero.' })
   }
   return plan

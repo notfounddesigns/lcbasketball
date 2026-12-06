@@ -37,12 +37,64 @@ describe('parseCsv', () => {
 })
 
 describe('statsTemplateCsv', () => {
-  it('lists active players of our own roster, in number order', () => {
+  it('lists active players of our own roster, in number order, with a GP column', () => {
     expect(statsTemplateCsv(roster).split('\n')).toEqual([
-      HEADER,
-      ',,5,Sam Lee,,,,,,,,,,,,,,,',
-      ',,23,Jane Doe,,,,,,,,,,,,,,,',
+      HEADER.replace('Opponent,', 'Opponent,GP,'),
+      ',,,5,Sam Lee,,,,,,,,,,,,,,,',
+      ',,,23,Jane Doe,,,,,,,,,,,,,,,',
     ])
+  })
+})
+
+describe('buildImportPlan: season totals', () => {
+  const TOTALS_HEADER = HEADER.replace('Opponent,', 'Opponent,GP,')
+
+  it('reads rows with no Date or Opponent as season totals, not games', () => {
+    const csv = [
+      TOTALS_HEADER,
+      ',,12,23,Jane Doe,150,60,130,10,40,20,30,15,45,60,30,10,2,20,15',
+      '2026-11-05,Hatton,,5,Sam Lee,2,1,1,,,,,,,,,,,,',
+    ].join('\n')
+    const plan = buildImportPlan(csv, roster, [], [])
+    expect(plan.errors).toEqual([])
+    expect(plan.games).toHaveLength(1)
+    expect(plan.games[0].playerKeys).toEqual(new Set(['id:p2']))
+    expect(plan.totals).toEqual([{
+      playerKey: 'id:p1', gp: 12, points: 150, replaces: false,
+      counts: { fgm: 60, fga: 130, tpm: 10, tpa: 40, ftm: 20, fta: 30, oreb: 15, dreb: 45, ast: 30, stl: 10, blk: 2, tov: 20, pf: 15 },
+    }])
+  })
+
+  it('accepts a totals-only file without Date/Opponent columns, adding new players', () => {
+    const plan = buildImportPlan('GP,Player,FGM,FGA\n8,New Kid,10,25', roster, [], [])
+    expect(plan.errors).toEqual([])
+    expect(plan.totals[0]).toMatchObject({ playerKey: 'new:new kid', gp: 8, points: 20 })
+    expect(plan.newPlayers.map((p) => p.name)).toEqual(['New Kid'])
+  })
+
+  it('flags totals that replace earlier ones', () => {
+    const plan = buildImportPlan('GP,Player,FTM,FTA\n3,Jane Doe,4,6', roster, [], [], [{ player_id: 'p1' }])
+    expect(plan.totals[0].replaces).toBe(true)
+  })
+
+  it('scales the typo guard by games played', () => {
+    expect(buildImportPlan('GP,Player,FTM,FTA\n2,Jane Doe,250,300', roster, [], []).errors).toEqual([])
+    expect(buildImportPlan('GP,Player,FTM,FTA\n1,Jane Doe,250,300', roster, [], []).errors).toHaveLength(2)
+  })
+
+  it('reports totals-row problems', () => {
+    const csv = [
+      'Date,Opponent,GP,Period,Player,FTM,FTA',
+      ',,,,Jane Doe,1,1', // GP missing
+      ',,0,,Sam Lee,1,1', // GP < 1
+      ',,3,Q1,New A,1,1', // Period on totals
+      '2026-11-05,Hatton,4,,New B,1,1', // GP > 1 on a game row
+      ',,5,,New C,1,1',
+      ',,5,,new c,1,1', // duplicate totals
+    ].join('\n')
+    const plan = buildImportPlan(csv, roster, [], [])
+    expect(plan.errors.map((e) => e.line)).toEqual([2, 3, 4, 5, 7])
+    expect(plan.errors[4].message).toBe("Same player's season totals as line 6")
   })
 })
 
@@ -132,8 +184,10 @@ describe('buildImportPlan', () => {
 
   it('rejects a file without the required columns', () => {
     expect(buildImportPlan('Name,Pts\nA,1', roster, [], []).errors).toEqual([
-      { line: 1, message: 'Missing columns: Date, Opponent. Start from the template.' },
+      { line: 1, message: 'Missing columns: Date, Opponent (or GP, for season totals). Start from the template.' },
     ])
+    expect(buildImportPlan('Date,Player,Pts\n2026-11-05,A,1', roster, [], []).errors[0].message)
+      .toBe('Missing column: Opponent (or GP, for season totals). Start from the template.')
     expect(buildImportPlan(HEADER, roster, [], []).errors[0].message).toMatch(/No stats found/)
   })
 })
