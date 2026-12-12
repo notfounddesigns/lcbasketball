@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import CourtCanvas from '@/components/CourtCanvas.vue'
 import type { Diagram } from '@/types'
@@ -31,6 +31,96 @@ function removeBoard() {
   if (last.diagram.elements.length && !confirm('Remove this whiteboard and its drawing?')) return
   boards.value.pop()
 }
+
+// ---------- snapshot of every board ----------
+// Boards are laid out in the picture as they are on screen: up to three to a
+// row, on the page's black background.
+const SNAP_SCALE = 2
+const SNAP_GAP = 16 // css px between boards and around the edge
+
+const snapshot = ref<{ url: string; blob: Blob; file: File } | null>(null)
+const snapping = ref(false)
+
+async function composeBoards(): Promise<Blob | null> {
+  const parts = await Promise.all(
+    boards.value.map((_, i) => canvasRefs.value[i]?.renderCanvas(SNAP_SCALE) ?? null),
+  )
+  const imgs = parts.filter((c): c is HTMLCanvasElement => !!c)
+  if (!imgs.length) return null
+
+  const gap = SNAP_GAP * SNAP_SCALE
+  const cols = Math.min(imgs.length, MAX_PER_ROW)
+  const cellW = Math.max(...imgs.map((c) => c.width))
+  const rows: HTMLCanvasElement[][] = []
+  for (let i = 0; i < imgs.length; i += MAX_PER_ROW) rows.push(imgs.slice(i, i + MAX_PER_ROW))
+  const rowH = rows.map((r) => Math.max(...r.map((c) => c.height)))
+
+  const out = document.createElement('canvas')
+  out.width = cols * cellW + (cols + 1) * gap
+  out.height = rowH.reduce((a, b) => a + b, 0) + (rows.length + 1) * gap
+  const ctx = out.getContext('2d')!
+  ctx.fillStyle = '#000000' // ink-900
+  ctx.fillRect(0, 0, out.width, out.height)
+
+  let y = gap
+  rows.forEach((row, r) => {
+    row.forEach((c, col) => {
+      const x = gap + col * (cellW + gap) + (cellW - c.width) / 2
+      ctx.drawImage(c, x, y + (rowH[r] - c.height) / 2)
+    })
+    y += rowH[r] + gap
+  })
+  return new Promise((resolve) => out.toBlob(resolve, 'image/png'))
+}
+
+async function takeSnapshot() {
+  if (snapping.value) return
+  snapping.value = true
+  try {
+    const blob = await composeBoards()
+    if (!blob) {
+      window.alert('Could not capture the whiteboards.')
+      return
+    }
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')
+    const file = new File([blob], `whiteboard-${stamp}.png`, { type: 'image/png' })
+    closeSnapshot()
+    snapshot.value = { url: URL.createObjectURL(blob), blob, file }
+  } finally {
+    snapping.value = false
+  }
+}
+
+// The share sheet is what offers "Save Image" (to Photos) on iOS and Android.
+// It needs a fresh tap, which is why the picture is shown first and saved from
+// its own button. Without share support the picture downloads instead.
+const canShareFile = computed(() => {
+  const f = snapshot.value?.file
+  return !!f && typeof navigator.canShare === 'function' && navigator.canShare({ files: [f] })
+})
+
+async function saveSnapshot() {
+  const snap = snapshot.value
+  if (!snap) return
+  if (canShareFile.value) {
+    try {
+      await navigator.share({ files: [snap.file], title: 'Whiteboard' })
+    } catch (e) {
+      if ((e as DOMException).name !== 'AbortError') window.alert('Could not open the share sheet.')
+    }
+    return
+  }
+  const a = document.createElement('a')
+  a.href = snap.url
+  a.download = snap.file.name
+  a.click()
+}
+
+function closeSnapshot() {
+  if (snapshot.value) URL.revokeObjectURL(snapshot.value.url)
+  snapshot.value = null
+}
+onBeforeUnmount(closeSnapshot)
 
 function exportBoard(i: number) {
   const name = single.value ? 'whiteboard.png' : `whiteboard-${i + 1}.png`
@@ -69,9 +159,46 @@ function exportBoard(i: number) {
             <button class="tb-btn shadow-lg" title="Add whiteboard" aria-label="Add whiteboard" @click="addBoard">
               <font-awesome-icon icon="fa-solid fa-plus" class="h-5 w-5" />
             </button>
+            <button
+              class="tb-btn shadow-lg"
+              title="Save all whiteboards as a picture"
+              aria-label="Save all whiteboards as a picture"
+              :disabled="snapping"
+              @click="takeSnapshot"
+            >
+              <font-awesome-icon icon="fa-solid fa-camera" class="h-5 w-5" />
+            </button>
           </div>
         </template>
       </CourtCanvas>
+    </div>
+
+    <!-- snapshot preview + save -->
+    <div
+      v-if="snapshot"
+      class="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-black/85 p-4 backdrop-blur"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Whiteboard picture"
+      @click.self="closeSnapshot"
+    >
+      <img
+        :src="snapshot.url"
+        alt="All whiteboards"
+        class="max-h-[70vh] max-w-full rounded-lg border border-ink-700 object-contain shadow-2xl"
+      />
+      <p class="text-center text-xs text-ink-400">
+        {{ canShareFile ? 'Tap Save, then choose “Save Image” to add it to Photos.' : 'Or press and hold the picture to save it.' }}
+      </p>
+      <div class="flex gap-3">
+        <button class="btn-ghost" @click="closeSnapshot">
+          Close
+        </button>
+        <button class="btn-primary" @click="saveSnapshot">
+          <font-awesome-icon :icon="canShareFile ? 'fa-solid fa-share-from-square' : 'fa-solid fa-download'" class="h-4 w-4" />
+          {{ canShareFile ? 'Save to Photos' : 'Download' }}
+        </button>
+      </div>
     </div>
   </div>
 </template>

@@ -1135,9 +1135,11 @@ function inlineLogo(): Promise<string | null> {
   return logoDataUrl
 }
 
-async function exportPng(filename = 'play.png') {
+// Draws the court as it stands onto a fresh canvas at `scale`× its on-screen
+// size. Resolves null if the browser can't rasterize the SVG.
+async function renderCanvas(scale = 2): Promise<HTMLCanvasElement | null> {
   const svg = svgRef.value
-  if (!svg) return
+  if (!svg) return null
   // Editor chrome (selection ring/handles, eraser ring, open text box) must
   // not end up in the picture.
   commitTextEdit()
@@ -1151,33 +1153,43 @@ async function exportPng(filename = 'play.png') {
 
   const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' })
   const url = URL.createObjectURL(blob)
-  const img = new Image()
   const w = svg.clientWidth || 800
   const h = svg.clientHeight || 600
-  img.onload = () => {
-    const scale = 2
-    const canvas = document.createElement('canvas')
-    canvas.width = w * scale
-    canvas.height = h * scale
-    const ctx = canvas.getContext('2d')!
-    ctx.fillStyle = '#e7c993' // court-wood (matches tailwind token)
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
-    ctx.scale(scale, scale)
-    ctx.drawImage(img, 0, 0, w, h)
-    URL.revokeObjectURL(url)
-    const a = document.createElement('a')
-    a.href = canvas.toDataURL('image/png')
-    a.download = filename
-    a.click()
-  }
-  img.onerror = () => {
-    URL.revokeObjectURL(url)
-    window.alert('Could not export the diagram as an image.')
-  }
-  img.src = url
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = w * scale
+      canvas.height = h * scale
+      const ctx = canvas.getContext('2d')!
+      ctx.fillStyle = '#e7c993' // court-wood (matches tailwind token)
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.scale(scale, scale)
+      ctx.drawImage(img, 0, 0, w, h)
+      URL.revokeObjectURL(url)
+      resolve(canvas)
+    }
+    img.onerror = () => {
+      URL.revokeObjectURL(url)
+      resolve(null)
+    }
+    img.src = url
+  })
 }
 
-defineExpose({ exportPng })
+async function exportPng(filename = 'play.png') {
+  const canvas = await renderCanvas()
+  if (!canvas) {
+    window.alert('Could not export the diagram as an image.')
+    return
+  }
+  const a = document.createElement('a')
+  a.href = canvas.toDataURL('image/png')
+  a.download = filename
+  a.click()
+}
+
+defineExpose({ exportPng, renderCanvas })
 </script>
 
 <template>
