@@ -4,15 +4,21 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import CourtCanvas from '@/components/CourtCanvas.vue'
 import type { Diagram } from '@/types'
 
-// Boards are added to the right, at most three to a row, then wrap below.
-// Phones (below Tailwind's sm breakpoint) stack them one per row.
+// Boards are added to the right and wrap below once a row is full. How many
+// fit in a row follows Tailwind's breakpoints: one on phones (< sm), two on
+// tablets (sm–lg), three on laptops and up (>= lg).
 const MAX_PER_ROW = 3
-const phoneQuery = window.matchMedia('(max-width: 639px)')
-const isPhone = ref(phoneQuery.matches)
-const onPhoneChange = (e: MediaQueryListEvent) => (isPhone.value = e.matches)
-phoneQuery.addEventListener('change', onPhoneChange)
-onBeforeUnmount(() => phoneQuery.removeEventListener('change', onPhoneChange))
-const perRow = computed(() => (isPhone.value ? 1 : MAX_PER_ROW))
+function useMatch(query: string) {
+  const mq = window.matchMedia(query)
+  const matches = ref(mq.matches)
+  const onChange = (e: MediaQueryListEvent) => (matches.value = e.matches)
+  mq.addEventListener('change', onChange)
+  onBeforeUnmount(() => mq.removeEventListener('change', onChange))
+  return matches
+}
+const isTabletUp = useMatch('(min-width: 640px)')
+const isLaptopUp = useMatch('(min-width: 1024px)')
+const perRow = computed(() => (isLaptopUp.value ? MAX_PER_ROW : isTabletUp.value ? 2 : 1))
 
 interface Board { id: number; diagram: Diagram }
 
@@ -40,8 +46,8 @@ function removeBoard() {
 }
 
 // ---------- snapshot of every board ----------
-// Boards are laid out in the picture as they are on screen (one per row on a
-// phone, up to three otherwise), on the page's black background.
+// Boards are laid out in the picture as they are on screen (one, two or
+// three per row depending on screen width), on the page's black background.
 const SNAP_SCALE = 2
 const SNAP_GAP = 16 // css px between boards and around the edge
 
