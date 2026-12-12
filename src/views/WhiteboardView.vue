@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import CourtCanvas from '@/components/CourtCanvas.vue'
+import ToolSpeedDial from '@/components/ToolSpeedDial.vue'
+import { useConfirm } from '@/composables/useConfirm'
 import type { Diagram } from '@/types'
 
 // Boards are added to the right and wrap below once a row is full. How many
@@ -47,6 +49,63 @@ const canvasRefs = ref<(InstanceType<typeof CourtCanvas> | null)[]>([])
 const single = computed(() => boards.value.length === 1)
 const columns = computed(() => Math.min(boards.value.length, perRow.value))
 
+// ---------- one tools button for every board ----------
+// All boards share the active tool. Undo steps back through drawing in the
+// order it happened, across boards; clear wipes every board.
+type Tool = NonNullable<InstanceType<typeof CourtCanvas>['$props']['tool']>
+const tool = ref<Tool>('pen')
+const { confirm: confirmDialog } = useConfirm()
+
+// Board ids, one per element added, newest last.
+const drawOrder = ref<number[]>([])
+
+function onBoardChange(b: Board, next: Diagram) {
+  if (next.elements.length > b.diagram.elements.length) drawOrder.value.push(b.id)
+  b.diagram = next
+}
+
+function boardIndex(id: number) {
+  return boards.value.findIndex((b) => b.id === id)
+}
+
+const canUndo = computed(() => boards.value.some((b) => b.diagram.elements.length > 0))
+
+function undo() {
+  // Skip ids whose board was removed or has nothing left to take back.
+  while (drawOrder.value.length) {
+    const id = drawOrder.value.pop()!
+    const i = boardIndex(id)
+    if (i >= 0 && boards.value[i].diagram.elements.length) {
+      canvasRefs.value[i]?.undo()
+      return
+    }
+  }
+  // Nothing tracked (e.g. elements only moved): fall back to the last board with content.
+  for (let i = boards.value.length - 1; i >= 0; i--) {
+    if (boards.value[i].diagram.elements.length) {
+      canvasRefs.value[i]?.undo()
+      return
+    }
+  }
+}
+
+async function clearAll() {
+  if (!canUndo.value) return
+  const ok = await confirmDialog({
+    title: single.value ? 'Clear whiteboard' : 'Clear all whiteboards',
+    message: single.value ? 'Remove everything drawn on the whiteboard?' : 'Remove everything drawn on every whiteboard?',
+    confirmText: 'Clear',
+    tone: 'danger',
+  })
+  if (!ok) return
+  canvasRefs.value.forEach((c) => c?.reset())
+  drawOrder.value = []
+}
+
+function toggleTool(t: Tool) {
+  tool.value = tool.value === t ? 'select' : t
+}
+
 function addBoard() {
   boards.value.push(newBoard())
 }
@@ -56,7 +115,8 @@ function removeBoard() {
   if (boards.value.length <= 1) return
   const last = boards.value[boards.value.length - 1]
   if (last.diagram.elements.length && !confirm('Remove this whiteboard and its drawing?')) return
-  boards.value.pop()
+  const removed = boards.value.pop()!
+  drawOrder.value = drawOrder.value.filter((id) => id !== removed.id)
 }
 
 // ---------- snapshot of every board ----------
@@ -149,11 +209,6 @@ function closeSnapshot() {
   snapshot.value = null
 }
 onBeforeUnmount(closeSnapshot)
-
-function exportBoard(i: number) {
-  const name = single.value ? 'whiteboard.png' : `whiteboard-${i + 1}.png`
-  canvasRefs.value[i]?.exportPng(name)
-}
 </script>
 
 <template>
@@ -170,20 +225,21 @@ function exportBoard(i: number) {
         v-for="(b, i) in boards"
         :key="b.id"
         :ref="(el) => (canvasRefs[i] = el as InstanceType<typeof CourtCanvas> | null)"
-        v-model="b.diagram"
+        :model-value="b.diagram"
+        v-model:tool="tool"
         :total-phases="1"
-        tool="pen"
         editable
+        external-tools
         :auto-height="!single"
-        @export-png="exportBoard(i)"
+        @update:model-value="onBoardChange(b, $event)"
       />
     </div>
 
-    <!-- One set of board controls for the whole page, pinned bottom-left just
-         above the tab bar (opposite each court's tools button). -->
-    <div class="pointer-events-none fixed inset-x-0 z-[25]" :style="{ bottom: `${navHeight + 12}px` }">
-      <div class="mx-auto max-w-screen-xl px-4">
-        <div class="pointer-events-auto inline-flex gap-2 pl-3">
+    <!-- One set of controls for every board, pinned just above the tab bar:
+         board count and snapshot on the left, the shared tools dial on the right. -->
+    <div class="pointer-events-none fixed inset-x-0 z-[25]" :style="{ bottom: `${navHeight}px` }">
+      <div class="mx-auto flex max-w-screen-xl items-end justify-between px-4">
+        <div class="pointer-events-auto mb-3 ml-3 inline-flex gap-2">
           <button
             class="tb-btn shadow-lg"
             title="Remove whiteboard"
@@ -205,6 +261,19 @@ function exportBoard(i: number) {
           >
             <font-awesome-icon icon="fa-solid fa-camera" class="h-5 w-5" />
           </button>
+        </div>
+        <!-- the dial places itself 12px in from this box's bottom-right corner -->
+        <div class="pointer-events-auto relative h-14 w-14">
+          <ToolSpeedDial
+            :active="tool"
+            :can-undo="canUndo"
+            :clear-label="single ? 'Clear whiteboard' : 'Clear all whiteboards'"
+            export-label="Save all whiteboards as a picture"
+            @toggle="toggleTool"
+            @undo="undo"
+            @clear="clearAll"
+            @export="takeSnapshot"
+          />
         </div>
       </div>
     </div>

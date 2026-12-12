@@ -8,7 +8,10 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 // leave a short court on a phone.
 type DialTool = 'pen' | 'marker' | 'text' | 'erase'
 
-const props = defineProps<{ active: string; canUndo: boolean }>()
+const props = withDefaults(
+  defineProps<{ active: string; canUndo: boolean; clearLabel?: string; exportLabel?: string }>(),
+  { clearLabel: 'Clear phase', exportLabel: 'Export PNG' },
+)
 const emit = defineEmits<{ toggle: [DialTool]; undo: []; clear: []; export: [] }>()
 
 const TOOLS: { tool: DialTool; icon: string; label: string }[] = [
@@ -96,10 +99,10 @@ onBeforeUnmount(() => {
       <button class="tb-btn shadow-lg" title="Undo" aria-label="Undo" :disabled="!canUndo" :tabindex="open ? 0 : -1" role="menuitem" @click="emit('undo')">
         <font-awesome-icon icon="fa-solid fa-rotate-left" class="h-5 w-5" />
       </button>
-      <button class="tb-btn shadow-lg" title="Clear phase" aria-label="Clear phase" :tabindex="open ? 0 : -1" role="menuitem" @click="act('clear')">
+      <button class="tb-btn shadow-lg" :title="clearLabel" :aria-label="clearLabel" :tabindex="open ? 0 : -1" role="menuitem" @click="act('clear')">
         <font-awesome-icon icon="fa-solid fa-trash-can" class="h-5 w-5" />
       </button>
-      <button class="tb-btn shadow-lg" title="Export PNG" aria-label="Export PNG" :tabindex="open ? 0 : -1" role="menuitem" @click="act('export')">
+      <button class="tb-btn shadow-lg" :title="exportLabel" :aria-label="exportLabel" :tabindex="open ? 0 : -1" role="menuitem" @click="act('export')">
         <font-awesome-icon icon="fa-solid fa-download" class="h-5 w-5" />
       </button>
     </div>
