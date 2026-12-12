@@ -5,7 +5,14 @@ import CourtCanvas from '@/components/CourtCanvas.vue'
 import type { Diagram } from '@/types'
 
 // Boards are added to the right, at most three to a row, then wrap below.
+// Phones (below Tailwind's sm breakpoint) stack them one per row.
 const MAX_PER_ROW = 3
+const phoneQuery = window.matchMedia('(max-width: 639px)')
+const isPhone = ref(phoneQuery.matches)
+const onPhoneChange = (e: MediaQueryListEvent) => (isPhone.value = e.matches)
+phoneQuery.addEventListener('change', onPhoneChange)
+onBeforeUnmount(() => phoneQuery.removeEventListener('change', onPhoneChange))
+const perRow = computed(() => (isPhone.value ? 1 : MAX_PER_ROW))
 
 interface Board { id: number; diagram: Diagram }
 
@@ -18,7 +25,7 @@ const boards = ref<Board[]>([newBoard()])
 const canvasRefs = ref<(InstanceType<typeof CourtCanvas> | null)[]>([])
 
 const single = computed(() => boards.value.length === 1)
-const columns = computed(() => Math.min(boards.value.length, MAX_PER_ROW))
+const columns = computed(() => Math.min(boards.value.length, perRow.value))
 
 function addBoard() {
   boards.value.push(newBoard())
@@ -33,8 +40,8 @@ function removeBoard() {
 }
 
 // ---------- snapshot of every board ----------
-// Boards are laid out in the picture as they are on screen: up to three to a
-// row, on the page's black background.
+// Boards are laid out in the picture as they are on screen (one per row on a
+// phone, up to three otherwise), on the page's black background.
 const SNAP_SCALE = 2
 const SNAP_GAP = 16 // css px between boards and around the edge
 
@@ -49,10 +56,11 @@ async function composeBoards(): Promise<Blob | null> {
   if (!imgs.length) return null
 
   const gap = SNAP_GAP * SNAP_SCALE
-  const cols = Math.min(imgs.length, MAX_PER_ROW)
+  const per = perRow.value
+  const cols = Math.min(imgs.length, per)
   const cellW = Math.max(...imgs.map((c) => c.width))
   const rows: HTMLCanvasElement[][] = []
-  for (let i = 0; i < imgs.length; i += MAX_PER_ROW) rows.push(imgs.slice(i, i + MAX_PER_ROW))
+  for (let i = 0; i < imgs.length; i += per) rows.push(imgs.slice(i, i + per))
   const rowH = rows.map((r) => Math.max(...r.map((c) => c.height)))
 
   const out = document.createElement('canvas')
