@@ -1473,11 +1473,6 @@ defineExpose({ exportPng, renderCanvas })
         @export="emit('exportPng')"
       />
 
-      <!-- host-supplied controls in the corner opposite the speed dial -->
-      <div v-if="$slots.corner" class="absolute bottom-3 left-3 z-20" @pointerdown.stop>
-        <slot name="corner" />
-      </div>
-
       <!-- move menu for a tapped player -->
       <div
         v-if="playerMenu"

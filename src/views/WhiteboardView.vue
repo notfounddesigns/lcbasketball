@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import CourtCanvas from '@/components/CourtCanvas.vue'
 import type { Diagram } from '@/types'
@@ -19,6 +19,20 @@ function useMatch(query: string) {
 const isTabletUp = useMatch('(min-width: 640px)')
 const isLaptopUp = useMatch('(min-width: 1024px)')
 const perRow = computed(() => (isLaptopUp.value ? MAX_PER_ROW : isTabletUp.value ? 2 : 1))
+
+// The tab bar's height changes with the iOS home-indicator inset and the
+// config banner, so it is measured rather than assumed.
+const navHeight = ref(0)
+const BAR_CLEAR = 64 // px: the controls (44) plus the gaps around them
+let navObs: ResizeObserver | null = null
+onMounted(() => {
+  const nav = document.querySelector<HTMLElement>('nav.fixed')
+  if (!nav) return
+  navHeight.value = nav.offsetHeight
+  navObs = new ResizeObserver(() => (navHeight.value = nav.offsetHeight))
+  navObs.observe(nav)
+})
+onBeforeUnmount(() => navObs?.disconnect())
 
 interface Board { id: number; diagram: Diagram }
 
@@ -146,7 +160,11 @@ function exportBoard(i: number) {
   <div class="pt-4">
     <div
       class="grid gap-4"
-      :style="{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }"
+      :style="{
+        gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+        // room to scroll the last row clear of the tab bar and the controls
+        paddingBottom: single ? undefined : `${navHeight + BAR_CLEAR}px`,
+      }"
     >
       <CourtCanvas
         v-for="(b, i) in boards"
@@ -158,33 +176,37 @@ function exportBoard(i: number) {
         editable
         :auto-height="!single"
         @export-png="exportBoard(i)"
-      >
-        <template v-if="i === boards.length - 1" #corner>
-          <div class="flex gap-2">
-            <button
-              class="tb-btn shadow-lg"
-              title="Remove whiteboard"
-              aria-label="Remove whiteboard"
-              :disabled="single"
-              @click="removeBoard"
-            >
-              <font-awesome-icon icon="fa-solid fa-minus" class="h-5 w-5" />
-            </button>
-            <button class="tb-btn shadow-lg" title="Add whiteboard" aria-label="Add whiteboard" @click="addBoard">
-              <font-awesome-icon icon="fa-solid fa-plus" class="h-5 w-5" />
-            </button>
-            <button
-              class="tb-btn shadow-lg"
-              title="Save all whiteboards as a picture"
-              aria-label="Save all whiteboards as a picture"
-              :disabled="snapping"
-              @click="takeSnapshot"
-            >
-              <font-awesome-icon icon="fa-solid fa-camera" class="h-5 w-5" />
-            </button>
-          </div>
-        </template>
-      </CourtCanvas>
+      />
+    </div>
+
+    <!-- One set of board controls for the whole page, pinned bottom-left just
+         above the tab bar (opposite each court's tools button). -->
+    <div class="pointer-events-none fixed inset-x-0 z-[25]" :style="{ bottom: `${navHeight + 12}px` }">
+      <div class="mx-auto max-w-screen-xl px-4">
+        <div class="pointer-events-auto inline-flex gap-2 pl-3">
+          <button
+            class="tb-btn shadow-lg"
+            title="Remove whiteboard"
+            aria-label="Remove whiteboard"
+            :disabled="single"
+            @click="removeBoard"
+          >
+            <font-awesome-icon icon="fa-solid fa-minus" class="h-5 w-5" />
+          </button>
+          <button class="tb-btn shadow-lg" title="Add whiteboard" aria-label="Add whiteboard" @click="addBoard">
+            <font-awesome-icon icon="fa-solid fa-plus" class="h-5 w-5" />
+          </button>
+          <button
+            class="tb-btn shadow-lg"
+            title="Save all whiteboards as a picture"
+            aria-label="Save all whiteboards as a picture"
+            :disabled="snapping"
+            @click="takeSnapshot"
+          >
+            <font-awesome-icon icon="fa-solid fa-camera" class="h-5 w-5" />
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- snapshot preview + save -->
