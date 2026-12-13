@@ -20,13 +20,31 @@ const { confirm } = useConfirm()
 // `autoHeight` opts out of the viewport-based height measurement below: the court
 // simply fills its container's width at its natural aspect ratio. Use it for
 // thumbnails and print sheets, where the surrounding layout dictates the size.
-const props = defineProps<{ modelValue: Diagram; editable?: boolean; totalPhases: number; tool?: Tool; autoHeight?: boolean }>()
-const emit = defineEmits<{ 'update:modelValue': [Diagram], isAnimating: [boolean], exportPng: [] }>()
+// `externalTools` is for hosts that drive several courts from one shared
+// speed dial (the whiteboard): the court hides its own dial and its setup
+// controls (templates, half/full), follows the `tool` prop, and reports its
+// own tool changes back through `update:tool`.
+const props = defineProps<{
+  modelValue: Diagram
+  editable?: boolean
+  totalPhases: number
+  tool?: Tool
+  autoHeight?: boolean
+  externalTools?: boolean
+}>()
+const emit = defineEmits<{ 'update:modelValue': [Diagram], 'update:tool': [Tool], isAnimating: [boolean], exportPng: [] }>()
 
 // 'route' is the transient mode after picking a move (cut/pass/…) from a
 // player's menu: the next drag draws that arrow out from the player.
 type Tool = 'select' | 'pen' | 'arrow' | 'marker' | 'text' | 'erase' | 'route'
 const tool = ref<Tool>(props.tool || 'select')
+if (props.externalTools) {
+  watch(() => props.tool, (t) => (tool.value = t ?? 'select'))
+  // 'route' is local to the court whose player was tapped, so it isn't shared.
+  watch(tool, (t) => {
+    if (t !== 'route' && t !== props.tool) emit('update:tool', t)
+  })
+}
 const color = ref('#000000')
 const strokeWidth = ref(2)
 const arrowStyle = ref<ArrowElement['style']>('cut')
@@ -927,7 +945,12 @@ async function clearAll() {
   commit([])
   markerLabel.value = '1'
 }
-function undo() { 
+// Empties the court without asking: for hosts that confirm once for many courts.
+function reset() {
+  commit([])
+  markerLabel.value = '1'
+}
+function undo() {
   commit(elements.value.slice(0, -1))
   // decrement marker label if last element was a marker
   const lastElement = elements.value[elements.value.length - 1]
@@ -1189,18 +1212,18 @@ async function exportPng(filename = 'play.png') {
   a.click()
 }
 
-defineExpose({ exportPng, renderCanvas })
+defineExpose({ exportPng, renderCanvas, undo, reset })
 </script>
 
 <template>
   <div :class="editable ? 'flex flex-col gap-2' : ''">
     <!-- ── TOOLBAR (editable only) ── -->
     <!-- Whole-diagram setup. The drawing tools live in the speed dial on the court. -->
-    <div v-if="editable" class="flex flex-wrap items-center gap-1.5">
+    <div v-if="editable && (!externalTools || tool === 'marker')" class="flex flex-wrap items-center gap-1.5">
       <button v-if="totalPhases > 1" class="tb-btn" title="Preview animation" aria-label="Preview animation" @click="emit('isAnimating', true)">
         <PlayIcon class="h-5 w-5" />
       </button>
-      <select class="input h-[38px] !w-32 py-1.5 text-xs" title="Insert a quick-start formation" @change="onTemplateSelect">
+      <select v-if="!externalTools" class="input h-[38px] !w-32 py-1.5 text-xs" title="Insert a quick-start formation" @change="onTemplateSelect">
         <option value="" selected>Templates</option>
         <option value="3out">3-Out</option>
         <option value="4out">4-Out</option>
@@ -1208,7 +1231,7 @@ defineExpose({ exportPng, renderCanvas })
         <option value="horns">Horns</option>
         <option value="5out">5-Out</option>
       </select>
-      <div v-if="props.modelValue.elements.length == 0" class="flex overflow-hidden rounded-lg border border-ink-600">
+      <div v-if="!externalTools && props.modelValue.elements.length == 0" class="flex overflow-hidden rounded-lg border border-ink-600">
         <button
           v-for="c in (['half', 'full'] as CourtType[])"
           :key="c"
@@ -1464,7 +1487,7 @@ defineExpose({ exportPng, renderCanvas })
 
       <!-- drawing tools; they toggle, so tapping the active one returns to select -->
       <ToolSpeedDial
-        v-if="editable"
+        v-if="editable && !externalTools"
         :active="tool"
         :can-undo="elements.length > 0"
         @toggle="toggleTool"
