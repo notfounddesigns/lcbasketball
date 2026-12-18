@@ -68,12 +68,22 @@ jobs:
         run: |
           missing=0
           for name in APPLE_TEAM_ID APPSTORE_API_KEY_ID APPSTORE_ISSUER_ID APPSTORE_API_PRIVATE_KEY; do
-            if [ -z "${!name}" ]; then
+            if [ -z "${!name//[[:space:]]/}" ]; then
               echo "::error::Repository secret $name is not set. See the README, \"iOS app\"."
               missing=1
             fi
           done
-          exit $missing
+          [ "$missing" = 0 ] || exit 1
+          # A space or line break pasted along with an ID makes Xcode look for
+          # a team or key that doesn't exist ("No Accounts with App Store
+          # Connect Access"), so the later steps use the IDs with all
+          # whitespace removed, as TEAM_ID, KEY_ID and ISSUER_ID.
+          for pair in TEAM_ID=APPLE_TEAM_ID KEY_ID=APPSTORE_API_KEY_ID ISSUER_ID=APPSTORE_ISSUER_ID; do
+            secret="${pair#*=}"
+            value="${!secret//[[:space:]]/}"
+            echo "::add-mask::$value"
+            echo "${pair%%=*}=$value" >> "$GITHUB_ENV"
+          done
 
       - uses: actions/checkout@v4
 
@@ -92,7 +102,7 @@ jobs:
       - name: Write the App Store Connect API key
         run: |
           mkdir -p "$RUNNER_TEMP/keys"
-          printf '%s\n' "$APPSTORE_API_PRIVATE_KEY" > "$RUNNER_TEMP/keys/AuthKey_$APPSTORE_API_KEY_ID.p8"
+          printf '%s\n' "$APPSTORE_API_PRIVATE_KEY" > "$RUNNER_TEMP/keys/AuthKey_$KEY_ID.p8"
 
       # Archived unsigned; the export step below signs it with Apple's
       # cloud-managed distribution certificate. That way no certificate or
@@ -107,7 +117,7 @@ jobs:
             -archivePath "$RUNNER_TEMP/App.xcarchive" \
             MARKETING_VERSION="$APP_VERSION" \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
@@ -126,7 +136,7 @@ jobs:
             <key>signingStyle</key>
             <string>automatic</string>
             <key>teamID</key>
-            <string>$APPLE_TEAM_ID</string>
+            <string>$TEAM_ID</string>
           </dict>
           </plist>
           PLIST
@@ -135,9 +145,9 @@ jobs:
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath "$RUNNER_TEMP/export" \
             -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey_$APPSTORE_API_KEY_ID.p8" \
-            -authenticationKeyID "$APPSTORE_API_KEY_ID" \
-            -authenticationKeyIssuerID "$APPSTORE_ISSUER_ID"
+            -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey_$KEY_ID.p8" \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID"
 
       - name: Remove the API key
         if: always()
