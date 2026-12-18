@@ -56,7 +56,7 @@ watch(isAuthenticated, (now, was) => {
       {{ status === 'checking' ? 'Checking…' : 'Retry' }}
     </button>
   </div>
-  <main class="h-[calc(100dvh-62px)] mx-auto max-w-screen-xl px-4 pb-16 pt-4">
+  <main class="h-[calc(var(--app-h)-62px)] mx-auto max-w-screen-xl px-4 pb-16 pt-4">
     <RouterView />
   </main>
   <!-- The tab bar navigates to gated routes, so it stays hidden on the login

@@ -3,11 +3,14 @@ import vue from '@vitejs/plugin-vue'
 import { VitePWA } from 'vite-plugin-pwa'
 import { fileURLToPath, URL } from 'node:url'
 
-export default defineConfig({
+// `--mode ios` builds the bundle that ships inside the iOS app (see
+// `npm run build:ios`). It's loaded from the app itself, so it gets no service
+// worker: there is nothing to install or cache.
+export default defineConfig(({ mode }) => ({
   base: '/',
   plugins: [
     vue(),
-    VitePWA({
+    mode !== 'ios' && VitePWA({
       registerType: 'autoUpdate',
       base: '/',
       workbox: {
@@ -41,4 +44,4 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 5173
   },
-})
+}))

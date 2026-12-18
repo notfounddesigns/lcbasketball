@@ -13,6 +13,7 @@ import type {
 import { PlayIcon } from '@heroicons/vue/24/outline';
 import { useConfirm } from '@/composables/useConfirm'
 import ToolSpeedDial from '@/components/ToolSpeedDial.vue'
+import { saveFile } from '@/lib/native'
 
 const { confirm } = useConfirm()
 
@@ -1206,10 +1207,12 @@ async function exportPng(filename = 'play.png') {
     window.alert('Could not export the diagram as an image.')
     return
   }
-  const a = document.createElement('a')
-  a.href = canvas.toDataURL('image/png')
-  a.download = filename
-  a.click()
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+  if (!blob) {
+    window.alert('Could not export the diagram as an image.')
+    return
+  }
+  await saveFile(blob, filename)
 }
 
 defineExpose({ exportPng, renderCanvas, undo, reset })

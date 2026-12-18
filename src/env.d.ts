@@ -3,6 +3,8 @@
 interface ImportMetaEnv {
   readonly VITE_SUPABASE_URL: string
   readonly VITE_SUPABASE_ANON_KEY: string
+  /** Where invite / reset links land when sent from the iOS app. */
+  readonly VITE_SITE_URL?: string
 }
 interface ImportMeta {
   readonly env: ImportMetaEnv
