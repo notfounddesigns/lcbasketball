@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { supabase } from '@/lib/supabase'
+import { authRedirectUrl } from '@/lib/native'
 import { useAccess } from '@/composables/useAccess'
 import type { Player, Profile, Role } from '@/types'
 
@@ -126,7 +127,7 @@ export function useTeams() {
         role: opts.role,
         display_name: opts.displayName?.trim() || null,
         player_id: opts.playerId ?? null,
-        redirect_to: location.origin + location.pathname,
+        redirect_to: authRedirectUrl(),
       },
     })
     if (err) {

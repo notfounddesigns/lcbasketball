@@ -243,7 +243,7 @@ function onDragEnd() {
     <div
       v-if="!loading && showCategoryGrid"
       class="grid auto-rows-min grid-cols-2 gap-3 overflow-y-auto lg:px-3 lg:pt-3 pb-nav md:grid-cols-3"
-      style="height: calc(100dvh - 240px)"
+      style="height: calc(var(--app-h) - 240px)"
     >
       <button
         v-for="c in categoryCards"
@@ -282,7 +282,7 @@ function onDragEnd() {
     <div
       v-if="!showCategoryGrid"
       class="flex flex-col gap-4 overflow-y-auto pb-nav md:flex-row md:flex-wrap md:justify-center md:items-start"
-      :style="{ height: activeTab === 'playbook' && selectedCategory ? 'calc(100dvh - 286px)' : scouting ? 'calc(100dvh - 300px)' : 'calc(100dvh - 240px)' }"
+      :style="{ height: activeTab === 'playbook' && selectedCategory ? 'calc(var(--app-h) - 286px)' : scouting ? 'calc(var(--app-h) - 300px)' : 'calc(var(--app-h) - 240px)' }"
     >
       <article
         v-for="p in sortedFiltered"

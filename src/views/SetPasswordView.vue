@@ -39,7 +39,7 @@ async function submit() {
 </script>
 
 <template>
-  <div class="flex h-[100dvh] flex-col items-center justify-center overflow-y-auto py-10">
+  <div class="flex h-[var(--app-h)] flex-col items-center justify-center overflow-y-auto py-10">
     <div class="w-full max-w-sm">
       <header class="mb-3 text-center">
         <img src="/LCLogo-Alt.png" alt="LC Basketball" class="mx-auto mb-3 w-48" />

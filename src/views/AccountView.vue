@@ -174,7 +174,7 @@ async function handleSignOut() {
 </script>
 
 <template>
-  <div class="flex gap-2 overflow-y-auto pb-24 pt-2" style="height: calc(100dvh - 80px)">
+  <div class="flex gap-2 overflow-y-auto pb-24 pt-2" style="height: calc(var(--app-h) - 80px)">
     <div class="flex flex-col gap-5">
       <h1 class="font-stencil text-2xl font-bold uppercase tracking-wide text-chalk">Account</h1>
 

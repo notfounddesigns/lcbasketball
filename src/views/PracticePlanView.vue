@@ -138,7 +138,7 @@ function exportPlan(plan: PracticePlan) {
     <div
       v-else
       class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 overflow-y-auto pb-nav"
-      style="height: calc(100dvh - 188px)"
+      style="height: calc(var(--app-h) - 188px)"
     >
       <article v-for="{ plan, window, ranges } in planCards" :key="plan.id" class="card flex h-fit flex-col p-4">
         <div class="flex items-start justify-between gap-2">

@@ -6,6 +6,7 @@ import { blockRanges, blockTitle, formatDuration, formatPlanDate, formatTimeWind
 import { diagramPhases } from '@/lib/diagram-utils'
 import CourtCanvas from '@/components/CourtCanvas.vue'
 import PrintToolbar from '@/components/PrintToolbar.vue'
+import { printPage } from '@/lib/native'
 
 const route = useRoute()
 const { plans, fetchPlans } = usePracticePlan()
@@ -39,7 +40,7 @@ onMounted(async () => {
   if (!plan.value) return
   // Wait for Teleport + CourtCanvas to mount into <body> before printing
   await nextTick()
-  printTimer = setTimeout(() => window.print(), 400)
+  printTimer = setTimeout(() => void printPage(), 400)
 })
 
 onBeforeUnmount(() => clearTimeout(printTimer))

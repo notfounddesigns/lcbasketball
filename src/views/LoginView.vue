@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from '@/composables/useAuth'
 import { isSupabaseConfigured, supabase } from '@/lib/supabase'
+import { authRedirectUrl } from '@/lib/native'
 
 const route = useRoute()
 const router = useRouter()
@@ -24,7 +25,7 @@ async function forgotPassword() {
   }
   busy.value = true
   const { error: err } = await supabase.auth.resetPasswordForEmail(email.value.trim(), {
-    redirectTo: location.origin + location.pathname,
+    redirectTo: authRedirectUrl(),
   })
   busy.value = false
   if (err) error.value = err.message
@@ -88,7 +89,7 @@ async function submit() {
 </script>
 
 <template>
-  <div class="flex h-[100dvh] flex-col items-center justify-center py-10 overflow-y-auto">
+  <div class="flex h-[var(--app-h)] flex-col items-center justify-center py-10 overflow-y-auto">
     <div class="w-full max-w-sm">
       <header class="mb-3 text-center">
         <img src="/LCLogo-Alt.png" alt="LC Basketball" class="mx-auto mb-3 w-48" />

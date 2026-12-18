@@ -3,6 +3,7 @@ import App from '@/App.vue'
 import { router } from '@/router'
 import type { RouteLocationRaw } from 'vue-router'
 import { supabase } from '@/lib/supabase'
+import { isNative } from '@/lib/native'
 import '@/style.css'
 /* import the fontawesome core */
 import { library } from '@fortawesome/fontawesome-svg-core'
@@ -12,6 +13,9 @@ import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faEraser, faPen, faPenRuler, faUserPlus, faCommentDots, faRotateLeft, faTrashCan, faDownload, faXmark, faPlus, faMinus, faCamera, faShareFromSquare } from '@fortawesome/free-solid-svg-icons'
 
 library.add(faEraser, faPen, faPenRuler, faUserPlus, faCommentDots, faRotateLeft, faTrashCan, faDownload, faXmark, faPlus, faMinus, faCamera, faShareFromSquare)
+
+// Inside the iOS app: switches on the safe-area layout in style.css.
+if (isNative) document.documentElement.classList.add('native')
 
 // iOS Safari has ignored `user-scalable=no` since iOS 10, so the viewport meta
 // alone will not stop a pinch. These WebKit-only gesture events are the

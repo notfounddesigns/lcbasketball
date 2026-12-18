@@ -23,6 +23,8 @@ video examples, track live game stats, and export box scores to CSV.
   audit trail), a box score that aggregates live.
 - **Export** — one-click CSV of the current game's box score.
 - **Import** — load box scores from a CSV (see [CSV import](#csv-import)).
+- **iPhone and iPad app** — the same app from TestFlight / the App Store (see
+  [iOS app](#ios-app)).
 
 ## Setup
 
@@ -247,6 +249,72 @@ Function checks the caller's role, then has Supabase send the invite, which the
 link signs the person in and opens **Choose your password**. "Forgot
 password?" on the login screen sends a reset link (also via Resend) that lands
 on the same page.
+
+## iOS app
+
+The iPhone and iPad app is this same app in a native shell
+([Capacitor](https://capacitorjs.com)): the Xcode project in `ios/` loads the
+built bundle from inside the app, so every screen and feature is shared with
+the website and a change to `src/` reaches both. It is built and uploaded by
+GitHub Actions on a Mac runner — no Mac needed.
+
+What differs inside the app (all in `src/lib/native.ts`):
+
+- **Exports** (box score / season CSV, play PNG, whiteboard picture) open the
+  iOS share sheet: Save to Files, Save Image, AirDrop, Mail.
+- **Print** goes to AirPrint through a small native plugin
+  (`ios/App/App/CapacitorView.swift`).
+- **Invite and reset emails** link to the website, where the person chooses a
+  password; they then sign in to the app with it.
+- No service worker; the layout keeps clear of the status bar and notch
+  (`html.native` in `src/style.css`).
+
+### One-time setup
+
+1. **Bundle ID.** At [developer.apple.com → Identifiers](https://developer.apple.com/account/resources/identifiers/list)
+   register an App ID with the bundle ID `com.lcbasketball.app`. To use a
+   different one, change it in `capacitor.config.ts` and in both
+   `PRODUCT_BUNDLE_IDENTIFIER` lines of `ios/App/App.xcodeproj/project.pbxproj`.
+2. **App record.** In [App Store Connect](https://appstoreconnect.apple.com) →
+   Apps → **+** → New App: platform iOS, that bundle ID, any name and SKU.
+3. **API key.** App Store Connect → Users and Access → Integrations → App
+   Store Connect API → generate a team key with the **Admin** role (Apple only
+   lets Admin keys use cloud-managed signing). Download the `.p8` file — it can
+   be downloaded once — and note the Key ID and the Issuer ID.
+4. **Repository secrets** (GitHub → Settings → Secrets and variables →
+   Actions):
+
+   | Secret | Value |
+   |--------|-------|
+   | `APPLE_TEAM_ID` | Team ID from developer.apple.com → Membership details |
+   | `APPSTORE_API_KEY_ID` | the key's Key ID |
+   | `APPSTORE_ISSUER_ID` | the Issuer ID |
+   | `APPSTORE_API_PRIVATE_KEY` | the whole contents of the `.p8` file |
+
+   `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are the ones the website
+   deploy already uses.
+
+### Releasing a build
+
+GitHub → Actions → **iOS app** → **Run workflow**, with the version number.
+It builds, signs and uploads to App Store Connect; after Apple finishes
+processing (10–30 minutes) the build is under the app's **TestFlight** tab.
+Add yourself as an internal tester and install it with the TestFlight app on
+the iPhone or iPad. To publish, attach the build to a version on the App Store
+tab, fill in the listing (screenshots, description, privacy answers, a sign-in
+for the reviewer) and submit for review.
+
+Pull requests that touch the app get a simulator build as a compile check.
+
+### Working on it
+
+```bash
+npm run build:ios   # typecheck, build the bundle, copy it into ios/ (needs Node 24)
+```
+
+`ios/App/App/public` and the generated Capacitor config are not committed;
+`build:ios` recreates them. Icon and launch image are in
+`ios/App/App/Assets.xcassets`.
 
 ## Remaining gaps
 

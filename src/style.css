@@ -17,6 +17,48 @@ body,
    the bar. */
 :root {
   --nav-clear: calc(2.5rem + env(safe-area-inset-bottom, 0px));
+  /* The height pages lay out in. The whole screen in a browser; the iOS app
+     takes the status bar off the top (below). */
+  --app-h: 100dvh;
+}
+
+/* ── iOS app ──
+   The native web view runs edge to edge (viewport-fit=cover), under the status
+   bar, the notch and the home indicator. Rather than pad every screen, the body
+   itself is fitted inside the top and side insets, and the transform makes it
+   the containing block for position: fixed — so sheets, drawers and overlays
+   stay clear of the status bar too. The bottom inset is left to the tab bar,
+   which already pads for it. Screen only: a fixed body would clip a printout
+   to one page. */
+@media screen {
+  html.native {
+    --inset-top: env(safe-area-inset-top, 0px);
+    --inset-left: env(safe-area-inset-left, 0px);
+    --inset-right: env(safe-area-inset-right, 0px);
+    --app-h: calc(100dvh - var(--inset-top));
+    background: theme('colors.ink.900');
+  }
+  html.native body {
+    position: fixed;
+    top: var(--inset-top);
+    right: var(--inset-right);
+    bottom: 0;
+    left: var(--inset-left);
+    height: auto;
+    overflow: hidden;
+    transform: translate(0);
+  }
+  /* No long-press link previews or text-selection callouts on controls: taps
+     should feel like an app's, not a web page's. Inputs keep selection. */
+  html.native body {
+    -webkit-touch-callout: none;
+  }
+  html.native button,
+  html.native a,
+  html.native nav {
+    -webkit-user-select: none;
+    user-select: none;
+  }
 }
 
 /* Scroll, pan and pinch-zoom (WCAG 1.4.4), but no double-tap zoom, so quick
@@ -215,5 +257,5 @@ input[type='number']::-webkit-inner-spin-button {
   height: auto;
   aspect-ratio: 500 / 470;
   /* Leave room for the tab bar so the legend never sits under it. */
-  max-height: max(320px, calc(100dvh - 330px));
+  max-height: max(320px, calc(var(--app-h) - 330px));
 }

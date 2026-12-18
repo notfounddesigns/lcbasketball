@@ -5,6 +5,7 @@ import CourtCanvas from '@/components/CourtCanvas.vue'
 import ToolSpeedDial from '@/components/ToolSpeedDial.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import type { Diagram } from '@/types'
+import { isNative, saveFile } from '@/lib/native'
 
 // Boards are added to the right and wrap below once a row is full. How many
 // fit in a row follows Tailwind's breakpoints: one on phones (< sm), two on
@@ -184,12 +185,18 @@ async function takeSnapshot() {
 // its own button. Without share support the picture downloads instead.
 const canShareFile = computed(() => {
   const f = snapshot.value?.file
+  if (isNative) return !!f
   return !!f && typeof navigator.canShare === 'function' && navigator.canShare({ files: [f] })
 })
 
 async function saveSnapshot() {
   const snap = snapshot.value
   if (!snap) return
+  // The iOS app goes through the native share sheet (Save Image, AirDrop…).
+  if (isNative) {
+    await saveFile(snap.blob, snap.file.name)
+    return
+  }
   if (canShareFile.value) {
     try {
       await navigator.share({ files: [snap.file], title: 'Whiteboard' })

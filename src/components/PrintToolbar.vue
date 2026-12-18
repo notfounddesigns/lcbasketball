@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
 import { ArrowLeftIcon, PrinterIcon } from '@heroicons/vue/24/outline'
+import { printPage } from '@/lib/native'
 
 // The print sheets cover the whole screen (and the tab bar), and the installed
 // PWA has no browser back button — so they carry their own way out.
@@ -8,7 +9,7 @@ const props = defineProps<{ backTo: string }>()
 const router = useRouter()
 
 function print() {
-  window.print()
+  void printPage()
 }
 
 function goBack() {

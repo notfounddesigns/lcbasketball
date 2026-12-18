@@ -1,4 +1,5 @@
 import { TOTAL_FIELDS, type BoxScoreRow, type Game, type Player, type SeasonTotal, type StatEvent, type StatType } from '@/types'
+import { saveFile } from '@/lib/native'
 
 // Full names, for notifications.
 export const STAT_LABELS: Record<StatType, string> = {
@@ -203,12 +204,7 @@ export function seasonStatsToCsv(rows: SeasonRow[]): string {
 export function downloadCsv(filename: string, csv: string) {
   // BOM so Excel opens non-ASCII names as UTF-8.
   const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(url)
+  void saveFile(blob, filename)
 }
 
 /** Display label for a period number: 1–4 → Q1–Q4, 5 → OT, 6 → OT2, … */
