@@ -191,3 +191,48 @@ describe('buildImportPlan', () => {
     expect(buildImportPlan(HEADER, roster, [], []).errors[0].message).toMatch(/No stats found/)
   })
 })
+
+describe('buildImportPlan: names that are not an exact roster match', () => {
+  const team: Player[] = [
+    { id: 'aj', name: 'AJ', number: 0, position: null, active: true },
+    { id: 'marco', name: 'Marco', number: null, position: null, active: true },
+    { id: 'bryce', name: 'Bryce', number: null, position: null, active: true },
+    { id: 'sam1', name: 'Sam', number: 5, position: null, active: true },
+    { id: 'sam2', name: 'Sam', number: 6, position: null, active: true },
+  ]
+  const row = (no: string, name: string) => `2026-12-08,Cullman,${no},${name},2,1,1,,,,,,,,,,,,`
+  const plan = (rows: string[], choices?: Record<string, string | null>) =>
+    buildImportPlan([HEADER, ...rows].join('\n'), team, [], [], [], choices)
+
+  it('sends a fuller or shorter name to the one roster player it fits', () => {
+    const p = plan([row('0', 'AJ Rivers'), row('1', 'Marco Stone')])
+    expect(p.errors).toEqual([])
+    expect(p.newPlayers).toEqual([])
+    expect(p.unmatched.map((u) => [u.name, u.playerId])).toEqual([['AJ Rivers', 'aj'], ['Marco Stone', 'marco']])
+    expect([...p.games[0].playerKeys]).toEqual(['id:aj', 'id:marco'])
+  })
+
+  it('adds a new player when the numbers disagree, the spelling differs or several fit', () => {
+    const p = plan([row('9', 'AJ Rivers'), row('12', 'Brice Harlow'), row('', 'Sam Lee')])
+    expect(p.newPlayers.map((n) => n.name)).toEqual(['AJ Rivers', 'Brice Harlow', 'Sam Lee'])
+    expect(p.unmatched.every((u) => u.suggestedId === null)).toBe(true)
+  })
+
+  it('uses the jersey number to pick between players with the same name', () => {
+    expect(plan([row('6', 'Sam Lee')]).unmatched[0].playerId).toBe('sam2')
+  })
+
+  it('lets the coach override the suggestion either way', () => {
+    const p = plan([row('0', 'AJ Rivers'), row('12', 'Brice Harlow')], {
+      'new:aj rivers': null,
+      'new:brice harlow': 'bryce',
+    })
+    expect(p.newPlayers.map((n) => n.name)).toEqual(['AJ Rivers'])
+    expect([...p.games[0].playerKeys]).toEqual(['new:aj rivers', 'id:bryce'])
+  })
+
+  it('rejects two CSV names that land on the same player in one game', () => {
+    const p = plan([row('0', 'AJ'), row('0', 'AJ Rivers')])
+    expect(p.errors).toEqual([{ line: 3, message: 'Same player, game and period as line 2' }])
+  })
+})
