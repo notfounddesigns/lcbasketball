@@ -4,7 +4,7 @@ import { useStats } from '@/composables/useStats'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { buildImportPlan, statsTemplateCsv } from '@/lib/stats-import'
-import { downloadCsv, playerLabel } from '@/lib/stats-utils'
+import { compareByNumber, downloadCsv, playerLabel } from '@/lib/stats-utils'
 import { ArrowDownTrayIcon, DocumentArrowUpIcon } from '@heroicons/vue/24/outline'
 
 const props = defineProps<{ open: boolean }>()
@@ -21,11 +21,18 @@ const csvText = ref<string | null>(null)
 const importing = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 
+// The coach's picks for CSV names that aren't on the roster, by the name's
+// import key: a roster player's id, or null to add a new player.
+const choices = ref<Record<string, string | null>>({})
+const rosterOptions = computed(() => players.value.filter((p) => !p.scout_team).sort(compareByNumber))
+
 // Recomputed if the roster or games change while the sheet is open.
 const plan = computed(() =>
   csvText.value == null
     ? null
-    : buildImportPlan(csvText.value, players.value, games.value, allEvents.value, seasonTotals.value),
+    : buildImportPlan(
+        csvText.value, players.value, games.value, allEvents.value, seasonTotals.value, choices.value,
+      ),
 )
 const importable = computed(() => plan.value?.games.filter((g) => !g.skipped) ?? [])
 const totalsCount = computed(() => plan.value?.totals.length ?? 0)
@@ -65,6 +72,7 @@ async function onClearTotals() {
 function reset() {
   fileName.value = null
   csvText.value = null
+  choices.value = {}
   if (fileInput.value) fileInput.value.value = ''
 }
 
@@ -78,6 +86,7 @@ async function onFile(e: Event) {
   const file = (e.target as HTMLInputElement).files?.[0]
   if (!file) return
   fileName.value = file.name
+  choices.value = {}
   csvText.value = await file.text()
 }
 
@@ -148,7 +157,7 @@ async function onImport() {
             </p>
             <p class="mb-3 text-xs leading-relaxed text-ink-500">
               FGM/FGA include threes. PTS and REB are optional checks. Rows with no stats are skipped,
-              and players not on the roster are added.
+              and names not on the roster can be matched to a player or added as new.
             </p>
             <button class="btn-ghost text-xs" @click="downloadTemplate">
               <ArrowDownTrayIcon class="h-4 w-4" />Download template
@@ -234,10 +243,27 @@ async function onImport() {
                     </li>
                   </ul>
                 </template>
-                <p v-if="plan.newPlayers.length" class="mt-2 text-xs text-ink-500">
-                  Adds to roster:
-                  <span class="text-chalk">{{ plan.newPlayers.map(playerLabel).join(', ') }}</span>
-                </p>
+                <template v-if="plan.unmatched.length">
+                  <p class="mb-1 mt-3 text-xs font-semibold">Names not on the roster</p>
+                  <p class="mb-1.5 text-xs text-ink-500">
+                    Check each one: pick the roster player it belongs to, or add a new player.
+                  </p>
+                  <ul class="space-y-1.5">
+                    <li v-for="u in plan.unmatched" :key="u.key" class="flex items-center gap-2 text-xs">
+                      <span class="grow font-semibold">{{ playerLabel(u) }}</span>
+                      <select
+                        class="input w-1/2 py-1 text-xs"
+                        :class="u.playerId ? '' : 'text-home'"
+                        :aria-label="`Roster player for ${u.name}`"
+                        :value="u.playerId ?? ''"
+                        @change="choices = { ...choices, [u.key]: ($event.target as HTMLSelectElement).value || null }"
+                      >
+                        <option value="">Add as new player</option>
+                        <option v-for="p in rosterOptions" :key="p.id" :value="p.id">{{ playerLabel(p) }}</option>
+                      </select>
+                    </li>
+                  </ul>
+                </template>
               </div>
             </template>
           </template>

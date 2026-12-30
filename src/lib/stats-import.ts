@@ -145,6 +145,24 @@ export function newPlayerKey(name: string): string {
   return `new:${normName(name)}`
 }
 
+/**
+ * The roster player a CSV name most likely means when it isn't an exact match:
+ * one name is the start of the other ("AJ" and "AJ Rivers"), and the jersey
+ * numbers don't disagree. Null unless exactly one player fits.
+ */
+export function suggestPlayer(name: string, number: number | null, roster: Player[]): Player | null {
+  const words = normName(name).split(' ')
+  const fits = roster.filter((p) => {
+    const other = normName(p.name).split(' ')
+    const [short, long] = words.length <= other.length ? [words, other] : [other, words]
+    return short[0] !== '' && short.every((w, i) => long[i] === w)
+  })
+  const sameNumber = number == null ? [] : fits.filter((p) => p.number === number)
+  if (sameNumber.length === 1) return sameNumber[0]
+  const open = fits.filter((p) => p.number == null || number == null)
+  return open.length === 1 && fits.length === 1 ? open[0] : null
+}
+
 /** YYYY-MM-DD or M/D/YYYY (what Excel tends to save) → ISO date, or null. */
 function parseDate(raw: string): string | null {
   let y: number, m: number, d: number
@@ -199,6 +217,16 @@ export interface NewPlayer {
   number: number | null
 }
 
+/**
+ * A CSV name with no exact roster match. It is added as a new player unless it
+ * is matched to a roster player: the suggestion by default, or the coach's pick.
+ */
+export interface UnmatchedPlayer extends NewPlayer {
+  suggestedId: string | null
+  /** The roster player these rows go to; null adds a new player. */
+  playerId: string | null
+}
+
 /** A player's totals over several games, from a row with no Date or Opponent. */
 export interface PlannedTotal {
   playerKey: string
@@ -213,6 +241,8 @@ export interface ImportPlan {
   games: PlannedGame[]
   totals: PlannedTotal[]
   newPlayers: NewPlayer[]
+  /** Every CSV name that isn't an exact roster match, including the new players. */
+  unmatched: UnmatchedPlayer[]
   errors: ImportIssue[]
   warnings: ImportIssue[]
   /** Events that will be written (skipped games excluded). */
@@ -222,6 +252,9 @@ export interface ImportPlan {
 /**
  * Validate a CSV and describe the import. Any error blocks the whole import —
  * a half-imported file is harder to fix than a rejected one.
+ *
+ * `choices` overrides how an unmatched CSV name is handled, keyed by
+ * newPlayerKey(name): a roster player's id, or null to add a new player.
  */
 export function buildImportPlan(
   text: string,
@@ -229,8 +262,9 @@ export function buildImportPlan(
   games: Game[],
   events: Pick<StatEvent, 'game_id'>[],
   seasonTotals: Pick<SeasonTotal, 'player_id'>[] = [],
+  choices: Record<string, string | null> = {},
 ): ImportPlan {
-  const plan: ImportPlan = { games: [], totals: [], newPlayers: [], errors: [], warnings: [], eventCount: 0 }
+  const plan: ImportPlan = { games: [], totals: [], newPlayers: [], unmatched: [], errors: [], warnings: [], eventCount: 0 }
   const rows = parseCsv(text)
   if (!rows.length) {
     plan.errors.push({ line: 0, message: 'The file is empty.' })
@@ -274,7 +308,8 @@ export function buildImportPlan(
   )
   const gamesWithStats = new Set(events.map((e) => e.game_id))
   const planned = new Map<string, PlannedGame>()
-  const newPlayers = new Map<string, NewPlayer>()
+  const oursById = new Map(ours.map((p) => [p.id, p]))
+  const unmatched = new Map<string, UnmatchedPlayer>()
   const seenRows = new Map<string, number>() // game|player|period → first line
   const totals = new Map<string, PlannedTotal & { line: number }>()
   const hasTotals = new Set(seasonTotals.map((t) => `id:${t.player_id}`))
@@ -371,15 +406,24 @@ export function buildImportPlan(
       if (oreb < 0 || dreb < 0 || oreb + dreb !== reb) errs.push(`REB (${reb}) doesn't equal OREB + DREB`)
     }
 
-    // Match by name; fall back to jersey number only when no name is given,
-    // so a different spelling never silently lands on someone else's line.
+    // Match by name. A name that isn't on the roster exactly goes to its
+    // likely roster player (or the coach's pick), which the review step shows,
+    // and only otherwise becomes a new player. Jersey number alone is used
+    // only when no name is given.
     let playerKey: string | null = null
     if (name) {
       const p = byName.get(normName(name))
       if (p) playerKey = `id:${p.id}`
       else {
-        playerKey = newPlayerKey(name)
-        if (!newPlayers.has(playerKey)) newPlayers.set(playerKey, { key: playerKey, name, number })
+        const key = newPlayerKey(name)
+        let u = unmatched.get(key)
+        if (!u) {
+          const suggestedId = suggestPlayer(name, number, ours)?.id ?? null
+          const chosen = key in choices ? choices[key] : suggestedId
+          u = { key, name, number, suggestedId, playerId: chosen && oursById.has(chosen) ? chosen : null }
+          unmatched.set(key, u)
+        }
+        playerKey = u.playerId ? `id:${u.playerId}` : key
       }
     } else if (number != null) {
       const matches = byNumber.get(number) ?? []
@@ -465,7 +509,10 @@ export function buildImportPlan(
     ...toImport.flatMap((g) => [...g.playerKeys]),
     ...plan.totals.map((t) => t.playerKey),
   ])
-  plan.newPlayers = [...newPlayers.values()].filter((p) => usedKeys.has(p.key))
+  plan.unmatched = [...unmatched.values()].filter((u) => usedKeys.has(u.playerId ? `id:${u.playerId}` : u.key))
+  plan.newPlayers = plan.unmatched
+    .filter((u) => !u.playerId)
+    .map(({ key, name, number }) => ({ key, name, number }))
   plan.eventCount = toImport.reduce((n, g) => n + g.events.length, 0)
   if (!plan.errors.length && !plan.games.length && !plan.totals.length) {
     plan.errors.push({ line: 0, message: 'No stats found — every row was blank or zero.' })
