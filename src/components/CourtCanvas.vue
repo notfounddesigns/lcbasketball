@@ -21,6 +21,9 @@ const { confirm } = useConfirm()
 // `autoHeight` opts out of the viewport-based height measurement below: the court
 // simply fills its container's width at its natural aspect ratio. Use it for
 // thumbnails and print sheets, where the surrounding layout dictates the size.
+// `fill` also skips the measurement, but takes its height from the parent: the
+// court is contain-fitted into whatever box the host lays out (the whiteboard's
+// grid rows).
 // `externalTools` is for hosts that drive several courts from one shared
 // speed dial (the whiteboard): the court hides its own dial and its setup
 // controls (templates, half/full), follows the `tool` prop, and reports its
@@ -31,6 +34,7 @@ const props = defineProps<{
   totalPhases: number
   tool?: Tool
   autoHeight?: boolean
+  fill?: boolean
   externalTools?: boolean
 }>()
 const emit = defineEmits<{ 'update:modelValue': [Diagram], 'update:tool': [Tool], isAnimating: [boolean], exportPng: [] }>()
@@ -102,7 +106,7 @@ const NAV_GAP = 8 // px between the court's bottom edge and the nav
 // shown), so a fixed allowance leaves the court's bottom edge behind it on iPad.
 function measureAvailableHeight() {
   const el = containerRef.value
-  if (!el || props.autoHeight) return
+  if (!el || props.autoHeight || props.fill) return
   // if on route /plays, adjust the available height to be 2/3 of the available height for desktop and 3/4 for mobile, minus 112px
   const animatorDiv = document.getElementById('videoAnimator');
   // Only play cards wrap the court in an <article>; without one there is no card
@@ -153,7 +157,9 @@ const courtSize = computed(() => {
   const { w: cw, h: ch } = containerSize.value
   if (!cw || !ch) return null
   const fit = Math.min(cw, ch * aspect) // contain within both axes
-  const width = Math.min(Math.max(fit, MIN_COURT_W), MAX_COURT_W, cw)
+  // A filled box is sized by the host, which keeps it tall enough to draw on;
+  // forcing the minimum width there would push the court past its box.
+  const width = Math.min(Math.max(fit, props.fill ? 0 : MIN_COURT_W), MAX_COURT_W, cw)
   return { width, height: width / aspect }
 })
 
@@ -1219,7 +1225,7 @@ defineExpose({ exportPng, renderCanvas, undo, reset })
 </script>
 
 <template>
-  <div :class="editable ? 'flex flex-col gap-2' : ''">
+  <div :class="[editable || fill ? 'flex flex-col gap-2' : '', fill ? 'h-full min-h-0' : '']">
     <!-- ── TOOLBAR (editable only) ── -->
     <!-- Whole-diagram setup. The drawing tools live in the speed dial on the court. -->
     <div v-if="editable && (!externalTools || tool === 'marker')" class="flex flex-wrap items-center gap-1.5">
@@ -1260,7 +1266,8 @@ defineExpose({ exportPng, renderCanvas, undo, reset })
     <div
       ref="containerRef"
       class="court-surface relative flex w-full items-center justify-center overflow-hidden rounded-lg border border-ink-700 bg-court-wood"
-      :style="autoHeight ? {} : { height: `${availableHeight}px` }"
+      :class="fill ? 'min-h-0 flex-1' : ''"
+      :style="autoHeight || fill ? {} : { height: `${availableHeight}px` }"
       @touchend="onCourtTouchEnd"
       @dblclick="onCourtDoubleClick"
     >

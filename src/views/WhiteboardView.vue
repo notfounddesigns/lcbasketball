@@ -27,15 +27,40 @@ const perRow = computed(() => (isLaptopUp.value ? MAX_PER_ROW : isTabletUp.value
 // config banner, so it is measured rather than assumed.
 const navHeight = ref(0)
 const BAR_CLEAR = 64 // px: the controls (44) plus the gaps around them
+
+// The boards live in a box that runs from where it starts down to just above
+// the tab bar. Its rows share that height equally, but never drop below
+// MIN_ROW_H; past that the box scrolls and the tab bar stays put.
+const NAV_GAP = 8 // px between the box's bottom edge and the tab bar
+const ROW_GAP = 16 // px between boards (gap-4)
+const MIN_ROW_H = 280 // px: the shortest a court can be and still be drawn on
+const boardsEl = ref<HTMLElement | null>(null)
+const boxHeight = ref(0)
+
+function measureBox() {
+  const el = boardsEl.value
+  if (!el) return
+  const nav = document.querySelector<HTMLElement>('nav.fixed')
+  navHeight.value = nav?.offsetHeight ?? 0
+  const bottom = nav ? Math.min(nav.getBoundingClientRect().top, window.innerHeight) : window.innerHeight
+  boxHeight.value = Math.max(0, bottom - el.getBoundingClientRect().top - NAV_GAP)
+}
+
 let navObs: ResizeObserver | null = null
 onMounted(() => {
+  measureBox()
+  // Re-measure once layout/fonts settle after first paint.
+  requestAnimationFrame(measureBox)
+  window.addEventListener('resize', measureBox)
   const nav = document.querySelector<HTMLElement>('nav.fixed')
   if (!nav) return
-  navHeight.value = nav.offsetHeight
-  navObs = new ResizeObserver(() => (navHeight.value = nav.offsetHeight))
+  navObs = new ResizeObserver(measureBox)
   navObs.observe(nav)
 })
-onBeforeUnmount(() => navObs?.disconnect())
+onBeforeUnmount(() => {
+  navObs?.disconnect()
+  window.removeEventListener('resize', measureBox)
+})
 
 interface Board { id: number; diagram: Diagram }
 
@@ -49,6 +74,11 @@ const canvasRefs = ref<(InstanceType<typeof CourtCanvas> | null)[]>([])
 
 const single = computed(() => boards.value.length === 1)
 const columns = computed(() => Math.min(boards.value.length, perRow.value))
+const rows = computed(() => Math.ceil(boards.value.length / perRow.value))
+// An equal share of the box for each row, less the gaps between them.
+const evenRowH = computed(() => (boxHeight.value - ROW_GAP * (rows.value - 1)) / rows.value)
+const scrolls = computed(() => evenRowH.value < MIN_ROW_H)
+const rowHeight = computed(() => Math.max(MIN_ROW_H, evenRowH.value))
 
 // ---------- one tools button for every board ----------
 // All boards share the active tool. Undo steps back through drawing in the
@@ -221,11 +251,14 @@ onBeforeUnmount(closeSnapshot)
 <template>
   <div class="pt-4">
     <div
-      class="grid gap-4"
+      ref="boardsEl"
+      class="grid gap-4 overflow-y-auto overscroll-contain"
       :style="{
+        height: `${boxHeight}px`,
         gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-        // room to scroll the last row clear of the tab bar and the controls
-        paddingBottom: single ? undefined : `${navHeight + BAR_CLEAR}px`,
+        gridAutoRows: `${rowHeight}px`,
+        // when scrolling, room to bring the last row clear of the controls
+        paddingBottom: scrolls ? `${BAR_CLEAR}px` : undefined,
       }"
     >
       <CourtCanvas
@@ -237,7 +270,7 @@ onBeforeUnmount(closeSnapshot)
         :total-phases="1"
         editable
         external-tools
-        :auto-height="!single"
+        fill
         @update:model-value="onBoardChange(b, $event)"
       />
     </div>
